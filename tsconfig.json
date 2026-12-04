@@ -1,10 +1,17 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    // No DOM here: a project that runs in a browser adds "DOM" itself.
-    "lib": ["ES2022"],
+    // DOM gives the Fetch API types (Request, Response) the server code is written against, and
+    // the element types remix/component and the browser code need. Cloudflare's types are imported
+    // by name from @cloudflare/workers-types, never added here: as globals they collide with DOM.
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "remix/component",
+    "allowImportingTsExtensions": true,
+    // The build tools are plain JavaScript that Node runs as it is; a test imports one of them.
+    "allowJs": true,
     "types": ["node"],
     "strict": true,
     "noImplicitOverride": true,
@@ -16,5 +23,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "eslint.config.js", "vitest.config.ts"]
+  "include": ["app", "tools", "worker.ts", "worker.test.ts", "eslint.config.js", "vitest.config.ts"]
 }

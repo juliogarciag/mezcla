@@ -14,18 +14,8 @@ import tseslint from 'typescript-eslint';
  *
  * Violations fail `pnpm lint`. Keep the lists below in step with AGENTS.md.
  *
- * The project's own boundaries (AGENTS.md, "Architecture rules") go here too, as
- * `no-restricted-imports` blocks. For example, to keep `src/core` from importing a feature:
- *
- *   {
- *     files: ['src/core/**\/*.ts'],
- *     rules: {
- *       'no-restricted-imports': [
- *         'error',
- *         { patterns: [{ group: ['**\/features/**'], message: 'core imports no feature.' }] },
- *       ],
- *     },
- *   },
+ * The project's own boundaries (AGENTS.md, "Architecture rules") are here too, as
+ * `no-restricted-imports` blocks: see the one for `public/` folders below.
  *
  * A later block replaces a rule's whole setting: a block that sets `no-restricted-syntax` for some
  * files has to repeat READABLE.
@@ -94,6 +84,8 @@ const VERBS = [
   'perform',
   'finish',
   'run',
+  'fetch',
+  'increment',
   'convert',
   'record',
   'wrap',
@@ -158,6 +150,21 @@ const CONDITIONS_ARE_NAMED = [
   `ConditionalExpression > UnaryExpression.test > ${JOINED}`,
 ].map((selector) => ({ selector, message: NAME_THE_CONDITION }));
 const READABLE = [...NAMING, ...CONDITIONS_ARE_NAMED];
+/**
+ * Two kinds of function are named by Remix, not by the verb rule. A component is a noun in
+ * PascalCase (`HomePage`), as JSX requires: READABLE_WITH_COMPONENTS, for *.tsx. A controller's
+ * actions are keyed by the names of the routes they answer (`home`, `logout`), which
+ * `app/routes.ts` owns: READABLE_IN_CONTROLLER, for the controller files.
+ */
+const NOT_A_VERB_OR_COMPONENT = NOT_A_VERB.replace('/^(?!', '/^(?![A-Z]|');
+const READABLE_WITH_COMPONENTS = READABLE.map((rule) =>
+  rule.selector.startsWith('FunctionDeclaration')
+    ? { ...rule, selector: `FunctionDeclaration[id.name=${NOT_A_VERB_OR_COMPONENT}]` }
+    : rule,
+);
+const READABLE_IN_CONTROLLER = READABLE_WITH_COMPONENTS.filter(
+  (rule) => !rule.selector.startsWith('Property[kind="init"]'),
+);
 /** Names that mean nothing without their owner or the line before. */
 const BARE_WORDS = [
   'at',
@@ -183,6 +190,11 @@ const BARE_WORDS = [
 ];
 const BARE_NAMES = [...BARE_WORDS, ...BARE_WORDS.map((word) => word.toUpperCase())];
 /**
+ * `on` is also the name Remix gives its event mixin (`mix={on('click', handleClick)}`). Only a
+ * component attaches events, so only *.tsx may import it under its own name.
+ */
+const BARE_NAMES_IN_COMPONENTS = BARE_NAMES.filter((name) => name !== 'on');
+/**
  * A boolean's name says it is one: `isReady`, `hasLoaded`, never `ready` or `loaded`. Needs types,
  * so it runs with the project's tsconfig.
  */
@@ -206,12 +218,35 @@ const BOOLEANS_SAY_SO = {
   ],
 };
 
+const NO_PARENT_SEGMENT = '(?!.*\\.\\.)';
+const BROWSER_IMPORT_OUTSIDE_PUBLIC = [
+  '^\\.',
+  `(?!/${NO_PARENT_SEGMENT}.+$)`,
+  `(?!\\./(\\.\\./)*([^./][^/]*/)*public/${NO_PARENT_SEGMENT}.+$)`,
+  '(?!\\./(\\.\\./)*routes\\.ts$)',
+].join('');
+
+const NODE_GLOBALS = ['process', 'Buffer', '__dirname', '__filename', 'require'].map((name) => ({
+  name,
+  message:
+    'The app runs in a Worker and in the browser, not in Node. Only worker.ts reads the platform, from `env`.',
+}));
+const PAGE_GLOBALS = ['window', 'document', 'localStorage', 'sessionStorage', 'navigator'].map(
+  (name) => ({
+    name,
+    message:
+      'This module runs in the Worker, where there is no page. Browser code lives in a `public/` folder.',
+  }),
+);
+
 export default defineConfig([
   {
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
       '.worktrees/**',
+      '.wrangler/**',
+      '.scratch/**',
       'tools/**/proof/**',
       'tools/**/node_modules/**',
     ],
@@ -219,21 +254,85 @@ export default defineConfig([
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    // The root config files and the verification template run in Node. What `src` runs in is the
-    // project's to say: add its globals (globals.browser, globals.node) in a block of its own.
+    // The root config files and the verification template run in Node.
     files: ['*.js', '*.ts', 'tools/**/*.{js,mjs,ts}'],
     languageOptions: { globals: globals.node },
   },
   {
-    files: ['src/**/*.ts', 'tools/verification-template/**/*.mjs'],
-    rules: { 'no-restricted-syntax': ['error', ...READABLE] },
+    // A verification script hands functions to Playwright that run in the page.
+    files: ['tools/verification-template/**/*.mjs'],
+    languageOptions: { globals: { ...globals.node, window: 'readonly' } },
+  },
+  {
+    // The app runs in a Worker: the Fetch API and the other web globals, no Node ones.
+    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}'],
+    languageOptions: { globals: globals.serviceworker },
+  },
+  {
+    // A module in a `public/` folder runs in the browser too (tools/browser-bundle.js).
+    files: ['app/**/public/**/*.{ts,tsx}'],
+    languageOptions: { globals: globals.browser },
+  },
+  {
+    // The type checker knows Node's globals and the browser's everywhere (tsconfig.json), so
+    // lint says where they do not exist. Nothing of the app runs in Node but its tests.
+    files: ['worker.ts', 'app/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.ts'],
+    rules: { 'no-restricted-globals': ['error', ...NODE_GLOBALS] },
+  },
+  {
+    // Outside `public/` folders the code runs in the Worker only, where there is no page.
+    files: ['worker.ts', 'app/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.ts', 'app/**/public/**'],
+    rules: { 'no-restricted-globals': ['error', ...NODE_GLOBALS, ...PAGE_GLOBALS] },
+  },
+  {
+    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.{js,mjs,ts}'],
+    rules: {
+      'no-restricted-syntax': ['error', ...READABLE],
+      // The boolean rule needs types, so it holds for TypeScript only (BOOLEANS_SAY_SO below).
+      'id-denylist': ['error', ...BARE_NAMES],
+    },
   },
   // `__testing__` exports exist for tests only. This block replaces the rule's whole setting for
   // the files it matches, so it repeats READABLE.
   {
-    files: ['src/**/*.ts'],
+    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.{js,mjs,ts}'],
     ignores: ['**/*.test.ts'],
     rules: { 'no-restricted-syntax': ['error', TESTING_IMPORT, ...READABLE] },
+  },
+  {
+    files: ['app/**/*.tsx'],
+    rules: { 'no-restricted-syntax': ['error', TESTING_IMPORT, ...READABLE_WITH_COMPONENTS] },
+  },
+  {
+    files: ['app/**/controller.{ts,tsx}'],
+    rules: { 'no-restricted-syntax': ['error', TESTING_IMPORT, ...READABLE_IN_CONTROLLER] },
+  },
+  {
+    // What a module in a `public/` folder imports is served to the browser with it (AGENTS.md,
+    // "Architecture rules"). So it imports packages, its own folder, other `public/` folders and
+    // the route map, and nothing else of the app.
+    files: ['app/**/public/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // Refused: a relative import that is none of `./...` (its own folder),
+              // `../[...]/public/...` (another public folder) and `../[...]/routes.ts`.
+              regex: BROWSER_IMPORT_OUTSIDE_PUBLIC,
+              // A type is erased by the build: importing one publishes nothing.
+              allowTypeImports: true,
+              message:
+                'Browser code imports only from `public/` folders and app/routes.ts: what it imports is served to everyone.',
+            },
+          ],
+        },
+      ],
+    },
   },
   {
     // Layout is Prettier's (`pnpm format`). Prettier keeps an `if` without braces as it is, so lint
@@ -258,10 +357,14 @@ export default defineConfig([
     },
   },
   {
-    files: ['src/**/*.ts'],
+    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.ts'],
     languageOptions: {
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
     rules: BOOLEANS_SAY_SO,
+  },
+  {
+    files: ['app/**/*.tsx'],
+    rules: { 'id-denylist': ['error', ...BARE_NAMES_IN_COMPONENTS] },
   },
 ]);

@@ -5,9 +5,14 @@
   "type": "module",
   "packageManager": "pnpm@10.9.0",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
+    "dev": "MEZCLA_BUILD=development wrangler dev --port ${PORT:-5200}",
+    "build:browser": "node tools/build-browser.js",
+    "release": "MEZCLA_BUILD=production wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply mezcla --local",
+    "db:migrate:remote": "wrangler d1 migrations apply mezcla --remote",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
@@ -18,15 +23,29 @@
     "knip": "knip",
     "check": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm knip"
   },
+  "dependencies": {
+    "remix": "3.3.0"
+  },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@eslint/js": "^10.0.0",
     "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
     "eslint": "^10.14.0",
     "globals": "^16.0.0",
     "knip": "6.48.0",
+    "miniflare": "^4.20260730.0",
+    "playwright": "^1.65.2",
     "prettier": "3.10.1",
     "typescript": "6.0.3",
     "typescript-eslint": "^8.72.1",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.0",
+    "wrangler": "^4.170.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "workerd"
+    ]
   }
 }

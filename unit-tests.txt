@@ -1,0 +1,5 @@
+ RUN  v5.1.2 /Users/julio/dev/projects/mezcla/.worktrees/6-invite-gate
+ Test Files  7 passed (7)
+      Tests  75 passed (75)
+   Start at  15:30:04
+   Duration  2.62s (tests 64%, import 30%, transform 6%)

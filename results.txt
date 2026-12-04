@@ -1,0 +1,20 @@
+PASS  a visitor with no invite and no key sees "no access", with no cookie
+PASS  a wrong code in an invite link, opened on the invite page, is refused with a message and no session change
+PASS  a wrong code pasted by hand is refused with a message and no session change
+PASS  the script creates an invite; opening its link from another page redeems it: label and 20 left today
+PASS  the code is gone from the address bar and the history, and was in no request URL or header
+PASS  the code is absent from the server request log, which did log the POST
+PASS  the database holds the hash of the code and the session holds the invite id, never the code
+PASS  saving an own key shows it masked, and still masked after a reload
+PASS  with both, the page says the invite is used
+PASS  an invite link opened in a session that has an invite is not redeemed by itself
+PASS  a fragment that is not shaped like a code is left alone and nothing is posted
+PASS  revoking the invite with the script makes the next request show no invite, and ends the session
+PASS  with the invite gone and a key saved, the page says the own key is used
+PASS  a value that is not a key is refused and nothing is stored
+PASS  removing the key clears local storage
+PASS  no request the page made contains the key
+PASS  a code pasted by hand redeems; "stop using this invite" ends it
+PASS  the page logged no errors, no content security policy violations, no failed requests but the 2 expected
+
+18 of 18 checks passed against http://localhost:5266

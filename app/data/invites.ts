@@ -112,8 +112,9 @@ export async function consumeInvitePlaylist(
 
 /**
  * Gives back the playlist that `consumeInvitePlaylist` used at `timestamp`, because it was not
- * built: the request to Anthropic failed. Pass the same `timestamp`, so a request that began
- * before midnight UTC gives back to the day it took from.
+ * built and cost the owner nothing: Anthropic answered with an error, or was not reached. Pass
+ * the same `timestamp`, so a request that began before midnight UTC gives back to the day it
+ * took from.
  */
 export async function restoreInvitePlaylist(
   database: D1Database,

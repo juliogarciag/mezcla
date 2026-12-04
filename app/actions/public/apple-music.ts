@@ -361,7 +361,8 @@ async function findFolderId(session: AppleMusicSession): Promise<string | null> 
   for (let page = 0; page < FOLDER_PAGE_LIMIT && path !== null; page += 1) {
     const response = await fetchApi(session, new URL(path, API_URL));
     // A library with no folders at all.
-    if (response.status === 404) {
+    const isEmptyLibrary = response.status === 404 && page === 0;
+    if (isEmptyLibrary) {
       return null;
     }
     if (!response.ok) {

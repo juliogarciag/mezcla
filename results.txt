@@ -1,0 +1,27 @@
+PASS  the developer token verifies against the test key, carries this origin and lasts an hour
+PASS  a visitor with no invite and no key is told both ways in, before any sign-in
+PASS  invite path: a prompt becomes a review list, "left today" goes down by one, and the request to mezcla carries no Anthropic key and no Music User Token
+PASS  review: paging, renaming, preview, removing and replacing work; replacing leaves "left today" alone
+PASS  saving posts the playlist to Apple from the browser, into a mezcla folder it creates when missing, and reuses when there
+PASS  own-key path: the browser calls api.anthropic.com itself, no request to mezcla contains the key, no quota is used
+PASS  invite quota used up: says when the count starts again, and falls back to the own key once one is saved
+PASS  invite used up behind the page: mezcla refuses, the browser falls back to the own key
+PASS  a failed Anthropic call on the invite path shows why and gives the playlist back
+PASS  an answer Anthropic was paid for (a refusal) stays counted, and "left today" follows
+PASS  no page logged an error, a content security policy violation or a failed request but the 3 expected, through every check above, with MusicKit's real script loaded
+
+11 of 11 checks passed against http://localhost:5318
+
+Notes:
+  invite path: headers of POST /playlist/generate: accept, content-type, cookie, origin, referer, sec-ch-ua, sec-ch-ua-mobile, sec-ch-ua-platform, user-agent
+  hosts the invite page reached besides the app, MusicKit's script, api.music.apple.com, *.mzstatic.com and audio-ssl.itunes.apple.com: none
+  MusicKit.configure ran for real 1 time(s); its error: null
+  own-key path: requests to mezcla: GET /, GET /assets/app/ui/public/entry.js, GET /assets/chunks/chunk-KQOFFGUU.js, GET /assets/chunks/chunk-S4YRZYUS.js, GET /assets/chunks/chunk-5O4T2BJG.js, GET /assets/app/actions/public/playlist-builder.js, GET /assets/app/actions/public/own-key-panel.js, GET /assets/chunks/chunk-GVU3K4TN.js, GET /assets/chunks/chunk-QKKBVDB3.js, GET /assets/chunks/chunk-2RYKFVAL.js, GET /assets/chunks/chunk-SPG26J2Q.js, GET /assets/chunks/chunk-DWQVHB3F.js, GET /assets/chunks/chunk-7VQZ6TE4.js, GET /assets/chunks/chunk-QVEHEU4Y.js, GET /assets/chunks/chunk-XKMXUKB6.js, GET /assets/chunks/chunk-CZ7IF45S.js, GET /assets/chunks/chunk-G7SDB3OZ.js, GET /playlist/developer-token
+
+Against http://localhost:5208 (no secrets set):
+PASS  without the MusicKit secrets, the developer token route answers 503 not_configured
+      {"error":{"code":"not_configured","message":"Apple Music is not configured on this server (APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_MUSIC_PRIVATE_KEY)."}}
+PASS  without an invite, the generate route answers 403 no_invite
+      {"error":{"code":"no_invite","message":"Only a visitor with an invite builds playlists here."}}
+PASS  the home page says Apple Music is not set up, and Create is disabled
+      Apple Music is not set up on this server yet.

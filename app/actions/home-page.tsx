@@ -13,9 +13,10 @@ interface HomePageProps {
 }
 
 /**
- * The home page shows which way in the visitor has. The server knows about the invite; whether
- * the browser holds a key of the visitor's own is known in the browser only, so that part is the
- * `OwnKeyPanel` client entry.
+ * The home page shows which way in the visitor has. The server knows about the invite, and says
+ * both ways in to a visitor without one, with or without JavaScript. Whether the browser holds a
+ * key of the visitor's own is known in the browser only, so that part is the `OwnKeyPanel`
+ * client entry.
  */
 export function HomePage(handle: Handle<HomePageProps>) {
   return () => {
@@ -26,8 +27,16 @@ export function HomePage(handle: Handle<HomePageProps>) {
         <h1>Mezcla</h1>
         <p>Turns a prompt into an Apple Music playlist. There is nothing to build yet.</p>
         <h2>Access</h2>
-        {access.kind === 'invite' ? <InviteStatus invite={access.invite} /> : null}
-        <OwnKeyPanel isInviteActive={isInviteActive} invitePageUrl={routes.invite.show.href()} />
+        {access.kind === 'invite' ? (
+          <InviteStatus invite={access.invite} />
+        ) : (
+          <p data-access="none">
+            You are not using an invite. There are two ways in:{' '}
+            <a href={routes.invite.show.href()}>redeem an invite</a>, or use an Anthropic API key of
+            your own.
+          </p>
+        )}
+        <OwnKeyPanel isInviteActive={isInviteActive} />
       </Document>
     );
   };

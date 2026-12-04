@@ -25,11 +25,20 @@ export function writeSessionInviteId(session: Session, inviteId: number): void {
   session.set(SESSION_INVITE_KEY, inviteId);
 }
 
-/** Takes the invite off the session. A session without one is left as it is: nothing is stored. */
+/**
+ * Takes the invite off the session. A session without one is left as it is. A session that then
+ * holds nothing is destroyed, its row deleted and its cookie emptied: a visitor who stores
+ * nothing has no row. One that
+ * holds something else keeps it under a new id.
+ */
 export function clearSessionInviteId(session: Session): void {
   if (!session.has(SESSION_INVITE_KEY)) {
     return;
   }
   session.unset(SESSION_INVITE_KEY);
+  if (session.size === 0) {
+    session.destroy();
+    return;
+  }
   session.regenerateId(true);
 }

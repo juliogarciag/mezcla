@@ -68,9 +68,10 @@ export async function findInviteAccess(
  * Call it before building a playlist on the owner's key, and build only when it allows.
  *
  * It is one statement, so the check and the count cannot come apart: of two requests that arrive
- * together at 19 of 20, one is allowed and the other refused. The statement adds the day's row
- * at 1, or raises its count while the count is under the quota. Nothing is written, and no row
- * comes back, when the quota is used up or the invite is revoked or gone.
+ * together at 19 of 20, one is allowed and the other refused. The `select` finds the invite only
+ * while it is not revoked and has a quota; for that invite the statement adds the day's row at 1,
+ * or raises its count while the count is under the quota. Nothing is written, and no row comes
+ * back, when the quota is used up or the invite is revoked or gone.
  */
 export async function consumeInvitePlaylist(
   database: D1Database,
@@ -84,10 +85,7 @@ export async function consumeInvitePlaylist(
        where id = ?1 and revoked_at is null and daily_quota > 0
        on conflict (invite_id, usage_day) do update
          set playlist_count = playlist_count + 1
-         where playlist_count < (
-           select daily_quota from invites
-           where id = invite_usage.invite_id and revoked_at is null
-         )
+         where playlist_count < (select daily_quota from invites where id = invite_usage.invite_id)
        returning
          playlist_count,
          (select daily_quota from invites where id = invite_usage.invite_id) as daily_quota`,

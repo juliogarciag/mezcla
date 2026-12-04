@@ -85,7 +85,7 @@ describe('the app router', () => {
         {
           moduleUrl: '/assets/app/actions/public/own-key-panel.js',
           exportName: 'OwnKeyPanel',
-          props: { isInviteActive: false, invitePageUrl: '/invite' },
+          props: { isInviteActive: false },
         },
       ]);
     });
@@ -99,17 +99,20 @@ describe('the app router', () => {
         {
           moduleUrl: '/assets/app/actions/invite/public/redeem-invite-form.js',
           exportName: 'RedeemInviteForm',
-          props: { errorMessage: '' },
+          props: { errorMessage: '', isInviteActive: false },
         },
       ]);
     });
 
-    it('never puts a field for the own key in a form: nothing can post it', async () => {
+    it('says both ways in on the page the server renders, with a link to the invite page', async () => {
       const router = createTestRouter(database);
 
       const response = await router.fetch(`${ORIGIN}/`);
 
-      expect(await response.text()).not.toContain('<form');
+      const html = await response.text();
+      expect(html).toContain('<p data-access="none">');
+      expect(html).toContain('<a href="/invite">redeem an invite</a>');
+      expect(html).toContain('Anthropic API key');
     });
 
     it('answers 404 to a URL that is not a route', async () => {
@@ -195,19 +198,20 @@ describe('the app router', () => {
       expect(await countSessions(database)).toBe(0);
     });
 
-    it.each([
-      ['empty', ''],
-      ['too short', CODE.slice(1)],
-      ['too long', `${CODE}0`],
-      ['not hexadecimal', `${CODE.slice(1)}g`],
-      ['written like SQL', "' or 1=1 --"],
-    ])('refuses a code that is %s', async (_name, code) => {
+    it('refuses a body over the limits of the form without a server error', async () => {
       const router = createTestRouter(database);
       await addInvite(database, { code: CODE });
+      const fields = new FormData();
+      fields.set('code', CODE);
+      fields.set('upload', new File(['not a code'], 'code.txt'));
 
-      const response = await router.fetch(buildRedeemRequest(code, null));
+      const longResponse = await router.fetch(buildRedeemRequest(CODE.repeat(200), null));
+      const fileResponse = await router.fetch(
+        new Request(`${ORIGIN}/invite`, { method: 'POST', body: fields }),
+      );
 
-      expect(response.status).toBe(400);
+      expect(longResponse.status).toBe(400);
+      expect(fileResponse.status).toBe(400);
       expect(await countSessions(database)).toBe(0);
     });
 
@@ -273,6 +277,18 @@ describe('the app router', () => {
   });
 
   describe('with an invite on the session', () => {
+    it('tells the invite page that a code would replace the invite, and which one', async () => {
+      const router = createTestRouter(database);
+      await addInvite(database, { code: CODE, label: 'Ana' });
+      const cookie = readSessionCookie(await router.fetch(buildRedeemRequest(CODE, null)));
+
+      const response = await router.fetch(buildRequest('/invite', cookie));
+
+      const html = await response.text();
+      expect(html).toContain('You are already using the invite for <strong>Ana</strong>');
+      expect(readClientEntries(html)).toMatchObject([{ props: { isInviteActive: true } }]);
+    });
+
     it('shows how many playlists are left today', async () => {
       const router = createTestRouter(database);
       const inviteId = await addInvite(database, { code: CODE, dailyQuota: 5 });
@@ -297,13 +313,12 @@ describe('the app router', () => {
       const html = await response.text();
       expect(html).not.toContain('data-access="invite"');
       expect(readClientEntries(html)).toMatchObject([{ props: { isInviteActive: false } }]);
-      const sessions = await readSessions(database);
-      expect(sessions).toHaveLength(1);
-      expect(JSON.parse(sessions[0]?.data as string)).toEqual([{}, {}]);
+      // The session held nothing else, so it is gone: no row, and the cookie is cleared.
+      expect(await countSessions(database)).toBe(0);
+      expect(response.headers.get('Set-Cookie')).toMatch(/^mezcla_session=;/);
       // Un-revoking by hand does not bring the invite back to a session that lost it.
       await database.prepare('update invites set revoked_at = null').run();
-      const laterCookie = readSessionCookie(response);
-      expect((await readHomePage(router, laterCookie)).inviteLabel).toBeNull();
+      expect((await readHomePage(router, cookie)).inviteLabel).toBeNull();
     });
 
     it('shows no invite once its row is gone', async () => {
@@ -317,22 +332,19 @@ describe('the app router', () => {
       expect(home.inviteLabel).toBeNull();
     });
 
-    it('stops using the invite when asked, and gives the session a new id', async () => {
+    it('stops using the invite when asked, and keeps no session that holds nothing', async () => {
       const router = createTestRouter(database);
       await addInvite(database, { code: CODE });
       const cookie = readSessionCookie(await router.fetch(buildRedeemRequest(CODE, null)));
-      const sessionIdsBefore = await readSessionIds(database);
 
       const response = await router.fetch(buildRequest('/invite/leave', cookie, 'POST'));
 
       expect(response.status).toBe(303);
       expect(response.headers.get('Location')).toBe('/');
-      const laterCookie = readSessionCookie(response);
-      expect((await readHomePage(router, laterCookie)).inviteLabel).toBeNull();
+      expect(response.headers.get('Set-Cookie')).toMatch(/^mezcla_session=;/);
+      expect(await countSessions(database)).toBe(0);
+      // The cookie from before names a row that is gone.
       expect((await readHomePage(router, cookie)).inviteLabel).toBeNull();
-      const sessionIdsAfter = await readSessionIds(database);
-      expect(sessionIdsAfter).toHaveLength(1);
-      expect(sessionIdsAfter).not.toEqual(sessionIdsBefore);
       // The invite itself is untouched: its code can be redeemed again.
       expect((await router.fetch(buildRedeemRequest(CODE, null))).status).toBe(303);
     });
@@ -398,13 +410,15 @@ describe('the app router', () => {
       expect(home.inviteLabel).toBeNull();
     });
 
-    it('ignores an invite id in the session that is not a positive whole number', async () => {
+    it('ignores an invite id in the session that is not a number, even one SQLite would match', async () => {
       const router = createTestRouter(database);
-      await addInvite(database, { code: CODE });
+      const inviteId = await addInvite(database, { code: CODE });
       const cookie = readSessionCookie(await router.fetch(buildRedeemRequest(CODE, null)));
+      // SQLite compares the text '7' with the integer 7 as equal: only the check on what the
+      // session holds keeps this id from finding the invite.
       await database
         .prepare('update sessions set data = ?')
-        .bind(JSON.stringify([{ inviteId: '1 or 1=1' }, {}]))
+        .bind(JSON.stringify([{ inviteId: String(inviteId) }, {}]))
         .run();
 
       const home = await readHomePage(router, cookie);

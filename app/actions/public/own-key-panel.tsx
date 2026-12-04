@@ -12,7 +12,6 @@ import {
 interface OwnKeyPanelProps {
   /** Whether the server found an invite on the session: the invite is used while it is there. */
   isInviteActive: boolean;
-  invitePageUrl: string;
 }
 
 /** `unknown` until the browser has looked in its local storage: the server never can. */
@@ -105,14 +104,11 @@ export const OwnKeyPanel = clientEntry(
       }
       return (
         <section data-own-key="missing">
-          {handle.props.isInviteActive ? (
-            <p>You can also save an Anthropic API key of your own, for when the invite ends.</p>
-          ) : (
-            <p data-access="none">
-              You have no access yet. There are two ways in: save an Anthropic API key of your own
-              here, or <a href={handle.props.invitePageUrl}>redeem an invite</a>.
-            </p>
-          )}
+          <p>
+            {handle.props.isInviteActive
+              ? 'You can also save an Anthropic API key of your own, for when the invite ends.'
+              : 'No Anthropic API key is saved in this browser, so you have no access yet.'}
+          </p>
           <label>
             Anthropic API key{' '}
             <input

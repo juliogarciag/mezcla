@@ -111,10 +111,11 @@ function summarizePageProblems(problems, expectedProblems) {
   const missing = [];
   for (const expected of expectedProblems) {
     const index = unexpected.findIndex((problem) => expected.test(problem));
-    if (index === -1) {
-      missing.push(`expected and not reported: ${expected}`);
-    } else {
+    const isReported = index !== -1;
+    if (isReported) {
       unexpected.splice(index, 1);
+    } else {
+      missing.push(`expected and not reported: ${expected}`);
     }
   }
   const suffix =

@@ -16,6 +16,10 @@ const PROOF_DIRECTORY = join(import.meta.dirname, 'proof');
  * Runs each check in `options.checks` in order against the app at `options.baseUrl`, on one page
  * of one browser. A check is `{ name, run }`: `run(page, baseUrl)` throws when the app is wrong.
  * Writes proof/results.txt, prints it, and exits with 1 when a check failed.
+ *
+ * `options.expectedProblems` lists, as regular expressions, what the page will report as wrong
+ * because a check asks for it: the browser logs an error for every response with a 4xx status,
+ * so a check that posts a refused form names that line here. Each one must be reported once.
  */
 export async function runVerification(options) {
   mkdirSync(PROOF_DIRECTORY, { recursive: true });
@@ -27,7 +31,7 @@ export async function runVerification(options) {
     results.push(await runCheck(check, page, options.baseUrl));
   }
   // What the page logged counts as a check of its own: no check passes over a refused script.
-  results.push(summarizePageProblems(problems));
+  results.push(summarizePageProblems(problems, options.expectedProblems ?? []));
   await browser.close();
 
   const failedCount = results.filter((result) => !result.isPassed).length;
@@ -96,16 +100,29 @@ function watchPageProblems(page) {
     problems.push(`uncaught exception: ${String(error)}`);
   });
   page.on('requestfailed', (request) => {
-    problems.push(`failed request: ${request.url()}`);
+    const reason = request.failure()?.errorText ?? 'no reason given';
+    problems.push(`failed request: ${request.method()} ${request.url()} (${reason})`);
   });
   return problems;
 }
 
-function summarizePageProblems(problems) {
+function summarizePageProblems(problems, expectedProblems) {
+  const unexpected = [...problems];
+  const missing = [];
+  for (const expected of expectedProblems) {
+    const index = unexpected.findIndex((problem) => expected.test(problem));
+    if (index === -1) {
+      missing.push(`expected and not reported: ${expected}`);
+    } else {
+      unexpected.splice(index, 1);
+    }
+  }
+  const suffix =
+    expectedProblems.length === 0 ? '' : ` but the ${expectedProblems.length} expected`;
   return {
-    name: 'the page logged no errors, no content security policy violations, no failed requests',
-    isPassed: problems.length === 0,
-    detail: problems.join('; '),
+    name: `the page logged no errors, no content security policy violations, no failed requests${suffix}`,
+    isPassed: unexpected.length === 0 && missing.length === 0,
+    detail: [...unexpected, ...missing].join('; '),
   };
 }
 

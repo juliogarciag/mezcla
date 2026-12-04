@@ -93,6 +93,7 @@ const VERBS = [
   'wait',
   'check',
   'summarize',
+  'consume',
 ];
 const NOT_A_VERB = `/^(?!_*(?:${VERBS.join('|')})(?:[A-Z0-9_]|$))/`;
 const NAME_A_FUNCTION_WITH_A_VERB =

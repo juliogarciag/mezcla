@@ -1,0 +1,5 @@
+PASS  the production bundle hydrates the click counter
+PASS  window.__app does not exist in the production bundle
+PASS  the page logged no errors, no content security policy violations, no failed requests
+
+3 of 3 checks passed against http://localhost:5302

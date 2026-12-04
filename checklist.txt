@@ -1,0 +1,66 @@
+
+===== 1. pnpm install && pnpm check =====
+exit code: 0
+Already up to date
+ Test Files  3 passed (3)
+      Tests  18 passed (18)
+All matched files use Prettier code style!
+
+===== 2. pnpm db:migrate on a fresh local D1 (.wrangler/state deleted first) =====
+exit code: 0
+│ 0001_create_sessions.sql │
+🚣 3 commands executed successfully.
+│ 0001_create_sessions.sql │ ✅     │
+        "name": "sessions"
+        "name": "sessions_expires_at_idx"
+
+===== 3-5. pnpm dev (development build) driven in a real browser =====
+PASS  the home page is served and its browser code hydrates
+PASS  the click counter counts in the browser
+PASS  the session button writes one session row to the local D1
+PASS  the running Worker refuses a cross-site POST with 403
+PASS  the page logged no errors, no content security policy violations, no failed requests
+
+5 of 5 checks passed against http://localhost:5301
+exit code: 0
+
+===== 4. the session row, read back with wrangler d1 execute --local =====
+        "data": "[{\"count\":2},{}]",
+        "expires_at": 1799004916600,
+        "created_at": 1796412915120,
+        "updated_at": 1796412916600
+      }
+    ],
+    "success": true,
+    "meta": {
+      "duration": 0
+    }
+  }
+]
+
+===== 5. a cross-site POST is refused (router tests) =====
+ ✓ app/router.test.ts > the app router > refuses a POST that another site sent 26ms
+ ✓ app/router.test.ts > the app router > refuses a POST whose Origin is another site, from a browser that sends no Sec-Fetch-Site 19ms
+      Tests  2 passed | 8 skipped (10)
+
+===== 6a. wrangler deploy --dry-run: __app in the production output =====
+[custom build] Built 3 browser modules (production) into dist/browser.
+Total Upload: 339.75 KiB / gzip: 75.28 KiB
+--dry-run: exiting now.
+files searched:
+.scratch/1-remix-workers-d1-browser-js/dry-run/worker.js
+dist/browser/assets/app/ui/public/debug-state.js
+dist/browser/assets/app/ui/public/entry.js
+dist/browser/assets/app/actions/public/click-counter.js
+dist/browser/assets/chunks/chunk-33URLDOI.js
+dist/browser/assets/chunks/chunk-TZAVYKIR.js
+occurrences of __app in them: 0
+for comparison, occurrences of __app in the development bundle: 1
+
+===== 6b. the production bundle in a real browser =====
+PASS  the production bundle hydrates the click counter
+PASS  window.__app does not exist in the production bundle
+PASS  the page logged no errors, no content security policy violations, no failed requests
+
+3 of 3 checks passed against http://localhost:5302
+exit code: 0

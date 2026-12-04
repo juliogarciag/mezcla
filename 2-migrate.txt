@@ -1,0 +1,28 @@
+
+> mezcla@0.0.0 db:migrate <worktree>
+> wrangler d1 migrations apply mezcla --local
+
+
+ ⛅️ wrangler 4.171.0
+────────────────────
+Resource location: local 
+
+Use --remote if you want to access the remote instance.
+
+Migrations to be applied:
+┌──────────────────────────┐
+│ name                     │
+├──────────────────────────┤
+│ 0001_create_sessions.sql │
+└──────────────────────────┘
+? About to apply 1 migration(s)
+Your database may not be available to serve requests during the migration, continue?
+🤖 Using fallback value in non-interactive context: yes
+🌀 Executing on local database mezcla (00000000-0000-0000-0000-000000000000) from .wrangler/state/v3/d1:
+🌀 To execute on your remote database, add a --remote flag to your wrangler command.
+🚣 3 commands executed successfully.
+┌──────────────────────────┬────────┐
+│ name                     │ status │
+├──────────────────────────┼────────┤
+│ 0001_create_sessions.sql │ ✅     │
+└──────────────────────────┴────────┘

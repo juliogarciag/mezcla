@@ -1,0 +1,7 @@
+PASS  the home page is served and its browser code hydrates
+PASS  the click counter counts in the browser
+PASS  the session button writes one session row to the local D1
+PASS  the running Worker refuses a cross-site POST with 403
+PASS  the page logged no errors, no content security policy violations, no failed requests
+
+5 of 5 checks passed against http://localhost:5301

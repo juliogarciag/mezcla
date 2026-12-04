@@ -1,0 +1,8 @@
+# Formatted: the source, the root config files, the verification template.
+# Not formatted: prose (its line breaks are the author's) and generated files.
+*.md
+pnpm-lock.yaml
+dist/
+.worktrees/
+.claude/
+tools/**/proof/

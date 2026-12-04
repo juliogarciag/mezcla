@@ -1,0 +1,15 @@
+// What `pnpm knip` checks (https://knip.dev): files nothing imports, exports nothing imports,
+// dependencies no file uses and imports no package.json lists.
+//
+// Most of what knip needs it works out by itself, so it is not written down here: the test files,
+// from the `test.include` of the Vitest config, and the config files (ESLint, Vitest, Prettier,
+// TypeScript), from the plugin of each tool. Knip says so itself when an entry that it already
+// knows is written down here.
+//
+// Test files are entries, so `export const __testing__` is in use as long as a test imports it.
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // Where the app starts. Change it when the project's entry is another file.
+  "entry": ["src/main.ts"],
+  "project": ["src/**/*.ts"],
+}

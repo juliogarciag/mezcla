@@ -17,9 +17,8 @@ interface HomePageProps {
 /**
  * The home page is the playlist builder, and under it which way in the visitor has. The server
  * knows about the invite, and says both ways in to a visitor without one, with or without
- * JavaScript. Whether the browser holds a
- * key of the visitor's own is known in the browser only, so that part is the `OwnKeyPanel`
- * client entry.
+ * JavaScript. Whether the browser holds a key of the visitor's own is known in the browser only,
+ * so that part is the `OwnKeyPanel` client entry.
  */
 export function HomePage(handle: Handle<HomePageProps>) {
   return () => {

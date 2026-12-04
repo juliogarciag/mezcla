@@ -17,7 +17,7 @@ export const DEFAULT_SONG_COUNT = 25;
 /** The longest list a replacement is asked against: the biggest playlist. */
 const REPLACEMENT_LIST_MAX_LENGTH = 100;
 /** No artist or title is longer. It bounds what a request carries and what an answer may hold. */
-const SONG_TEXT_MAX_LENGTH = 200;
+export const SONG_TEXT_MAX_LENGTH = 200;
 const PLAYLIST_NAME_MAX_LENGTH = 100;
 const PLAYLIST_DESCRIPTION_MAX_LENGTH = 200;
 
@@ -59,11 +59,18 @@ export type GenerationFailureKind =
 
 export class GenerationError extends Error {
   kind: GenerationFailureKind;
+  /**
+   * Whether Anthropic may have charged for the request: it answered (a refusal, a cut-off or
+   * unusable answer), or it was still working when the wait ended. An error status and a
+   * connection that never opened cost nothing.
+   */
+  isBilled: boolean;
 
-  constructor(kind: GenerationFailureKind, message: string) {
+  constructor(kind: GenerationFailureKind, message: string, isBilled: boolean) {
     super(message);
     this.name = 'GenerationError';
     this.kind = kind;
+    this.isBilled = isBilled;
   }
 }
 
@@ -86,7 +93,8 @@ export function createAnthropicClient(options: AnthropicClientOptions): Anthropi
     baseURL: options.baseUrl,
     fetch: options.fetch,
     dangerouslyAllowBrowser: options.isBrowser,
-    maxRetries: 1,
+    // On the owner's key one counted request is one request to Anthropic, never two.
+    maxRetries: options.isBrowser ? 1 : 0,
     timeout: REQUEST_TIMEOUT_MILLISECONDS,
   });
 }
@@ -140,7 +148,11 @@ export async function generatePlaylist(
   });
   const draft = readPlaylistDraft(answer, request.songCount);
   if (draft === null) {
-    throw new GenerationError('unreadable_answer', 'Claude answered with no usable playlist.');
+    throw new GenerationError(
+      'unreadable_answer',
+      'Claude answered with no usable playlist.',
+      true,
+    );
   }
   return draft;
 }
@@ -173,7 +185,7 @@ Generate exactly 1 DIFFERENT song that:
   });
   const song = isRecord(answer) ? readSong(answer.song) : null;
   if (song === null) {
-    throw new GenerationError('unreadable_answer', 'Claude answered with no usable song.');
+    throw new GenerationError('unreadable_answer', 'Claude answered with no usable song.', true);
   }
   return song;
 }
@@ -256,19 +268,19 @@ async function requestAnswer(client: Anthropic, request: AnswerRequest): Promise
     throw convertApiError(error);
   }
   if (message.stop_reason === 'refusal') {
-    throw new GenerationError('declined', 'Claude declined to answer this prompt.');
+    throw new GenerationError('declined', 'Claude declined to answer this prompt.', true);
   }
   if (message.stop_reason === 'max_tokens') {
-    throw new GenerationError('unreadable_answer', 'The answer from Claude was cut off.');
+    throw new GenerationError('unreadable_answer', 'The answer from Claude was cut off.', true);
   }
   const text = message.content.find((block) => block.type === 'text')?.text;
   if (text === undefined) {
-    throw new GenerationError('unreadable_answer', 'Claude answered without text.');
+    throw new GenerationError('unreadable_answer', 'Claude answered without text.', true);
   }
   try {
     return JSON.parse(text);
   } catch {
-    throw new GenerationError('unreadable_answer', 'The answer from Claude is not JSON.');
+    throw new GenerationError('unreadable_answer', 'The answer from Claude is not JSON.', true);
   }
 }
 
@@ -277,19 +289,28 @@ function convertApiError(error: unknown): GenerationError {
     error instanceof Anthropic.AuthenticationError ||
     error instanceof Anthropic.PermissionDeniedError;
   if (isKeyRefused) {
-    return new GenerationError('key_refused', 'Anthropic did not accept the API key.');
+    return new GenerationError('key_refused', 'Anthropic did not accept the API key.', false);
   }
   if (error instanceof Anthropic.RateLimitError) {
-    return new GenerationError('rate_limited', 'The API key is over its limits at Anthropic.');
+    return new GenerationError(
+      'rate_limited',
+      'The API key is over its limits at Anthropic.',
+      false,
+    );
   }
   const hasStatus = error instanceof Anthropic.APIError && error.status !== undefined;
   if (hasStatus) {
     return new GenerationError(
       'unavailable',
       `Anthropic answered with an error (${error.status}).`,
+      false,
     );
   }
-  return new GenerationError('unavailable', 'Anthropic could not be reached.');
+  // Anthropic may have been writing the answer when the wait ended.
+  if (error instanceof Anthropic.APIConnectionTimeoutError) {
+    return new GenerationError('unavailable', 'Anthropic took too long to answer.', true);
+  }
+  return new GenerationError('unavailable', 'Anthropic could not be reached.', false);
 }
 
 /** The playlist in an answer, with at most `songCount` songs, or null when it holds none. */

@@ -114,6 +114,39 @@ describe('asking for a playlist from the browser', () => {
     expect(findAccessRefusal(null)).toBeNull();
   });
 
+  it('uses the own key when the server has no key for invites, and says so without one', async () => {
+    const refusal = { error: { code: 'not_configured', message: 'No key on the server.' } };
+    setBrowserStub({ ownKey: OWN_KEY, requests, mezcla: answerMezcla(503, refusal) });
+    expect(await requestPlaylist(REQUEST, 5)).toMatchObject({
+      isAnswered: true,
+      path: 'ownKey',
+      inviteRemaining: 5,
+    });
+
+    setBrowserStub({ ownKey: null, requests, mezcla: answerMezcla(503, refusal) });
+    expect(await requestPlaylist(REQUEST, 5)).toEqual({
+      isAnswered: false,
+      message: 'No key on the server.',
+      inviteRemaining: 5,
+    });
+  });
+
+  it('follows what the invite has left after a failure that stayed counted', async () => {
+    setBrowserStub({
+      ownKey: OWN_KEY,
+      requests,
+      mezcla: answerMezcla(502, {
+        error: { code: 'generation_failed', message: 'It still counted.' },
+        remainingToday: 4,
+      }),
+    });
+
+    const result = await requestPlaylist(REQUEST, 5);
+
+    expect(result).toEqual({ isAnswered: false, message: 'It still counted.', inviteRemaining: 4 });
+    expect(requests).toHaveLength(1);
+  });
+
   it('does not spend the own key on a failure that is not about the invite', async () => {
     setBrowserStub({
       ownKey: OWN_KEY,

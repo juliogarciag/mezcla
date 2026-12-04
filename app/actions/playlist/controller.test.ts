@@ -188,7 +188,7 @@ describe('the playlist routes', () => {
       expect(await readUsage(database)).toEqual([{ playlist_count: 0, replacement_count: 0 }]);
     });
 
-    it('gives the playlist back when Claude declines, or answers with no songs', async () => {
+    it('keeps the playlist counted when Claude answered with nothing usable', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       const anthropic = createAnthropicStub([
         answerWith(PLAYLIST_ANSWER, 'refusal'),
@@ -197,14 +197,37 @@ describe('the playlist routes', () => {
       ]);
       const router = createTestRouter(database, anthropic);
       const cookie = await addRedeemedInvite(router, database, 20);
+      const bodies: unknown[] = [];
 
       for (let count = 0; count < 3; count += 1) {
         const response = await router.fetch(
           buildJsonRequest('/playlist/generate', cookie, REQUEST),
         );
         expect(response.status).toBe(502);
+        bodies.push(await response.json());
       }
 
+      // Anthropic charged for each of these: an invite that got them free could ask for ever.
+      expect(bodies).toMatchObject([
+        { error: { code: 'generation_failed' }, remainingToday: 19 },
+        { error: { code: 'generation_failed' }, remainingToday: 18 },
+        { error: { code: 'generation_failed' }, remainingToday: 17 },
+      ]);
+      expect(await readRemainingToday(router, cookie)).toBe(17);
+    });
+
+    it('asks Anthropic once for a counted request, whatever the error', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const anthropic = createAnthropicStub([answerWithError(500), answerWithError(429)]);
+      const router = createTestRouter(database, anthropic);
+      const cookie = await addRedeemedInvite(router, database, 20);
+
+      await router.fetch(buildJsonRequest('/playlist/generate', cookie, REQUEST));
+      const response = await router.fetch(buildJsonRequest('/playlist/generate', cookie, REQUEST));
+
+      // No retry: two requests from the visitor, two to Anthropic. Neither cost anything.
+      expect(anthropic.requests).toHaveLength(2);
+      expect(await response.json()).not.toHaveProperty('remainingToday');
       expect(await readRemainingToday(router, cookie)).toBe(20);
     });
 
@@ -416,6 +439,20 @@ describe('the playlist routes', () => {
 
       expect(response.status).toBe(502);
       expect(await readUsage(database)).toEqual([{ playlist_count: 0, replacement_count: 0 }]);
+    });
+
+    it('keeps the replacement counted when Claude declines', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const anthropic = createAnthropicStub([answerWith({ song: REPLACEMENT_SONG }, 'refusal')]);
+      const router = createTestRouter(database, anthropic);
+      const cookie = await addRedeemedInvite(router, database, 20);
+
+      const response = await router.fetch(
+        buildJsonRequest('/playlist/replace-song', cookie, REPLACEMENT_REQUEST),
+      );
+
+      expect(response.status).toBe(502);
+      expect(await readUsage(database)).toEqual([{ playlist_count: 0, replacement_count: 1 }]);
     });
 
     it.each([

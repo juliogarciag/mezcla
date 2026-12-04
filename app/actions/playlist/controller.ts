@@ -18,7 +18,7 @@ import {
   GenerationError,
   readPlaylistRequest,
   readReplacementRequest,
-} from './public/playlist-generation.ts';
+} from '../public/playlist-generation.ts';
 
 /** What the playlist routes take from the platform (AppRouterOptions, app/router.ts). */
 export interface PlaylistControllerOptions {
@@ -31,8 +31,9 @@ export interface PlaylistControllerOptions {
 }
 
 /**
- * What the browser reads in a refusal: `{ error: { code, message } }`. The playlist builder
- * decides what to do by the code (app/actions/public/playlist-builder.tsx).
+ * What the browser reads in a refusal: `{ error: { code, message } }`, with `remainingToday`
+ * when the refused request stayed counted. The browser decides what
+ * to do by the code (app/actions/public/playlist-requests.ts).
  */
 type RefusalCode =
   | 'invalid_request'
@@ -58,15 +59,15 @@ const APPLE_MUSIC_NOT_CONFIGURED_MESSAGE =
  * Token, or the visitor's own Anthropic key.
  */
 export function createPlaylistController(options: PlaylistControllerOptions) {
-  const hasAnthropicKey = options.anthropicApiKey !== undefined;
-  const client = hasAnthropicKey
-    ? createAnthropicClient({
-        apiKey: options.anthropicApiKey as string,
-        baseUrl: options.anthropicBaseUrl,
-        fetch: options.fetchAnthropic,
-        isBrowser: false,
-      })
-    : undefined;
+  const client =
+    options.anthropicApiKey === undefined
+      ? undefined
+      : createAnthropicClient({
+          apiKey: options.anthropicApiKey,
+          baseUrl: options.anthropicBaseUrl,
+          fetch: options.fetchAnthropic,
+          isBrowser: false,
+        });
 
   return createController(routes.playlist, {
     actions: {
@@ -149,8 +150,10 @@ interface OwnerKeyAnswerOptions<Quota extends { isAllowed: boolean }> {
 }
 
 /**
- * Answers a request that spends the owner's Anthropic key: only for an invite, only once the
- * request is counted against it, and with the count given back when Claude gave nothing.
+ * Answers a request that spends the owner's Anthropic key: only for an invite, and only once the
+ * request is counted against it. The count is given back when the request cost the owner
+ * nothing. It is kept when Anthropic answered, even with nothing usable: a visitor who could get
+ * refusals and cut-off answers for free could spend the owner's key without end.
  */
 async function answerOnOwnerKey<Quota extends { isAllowed: boolean }>(
   options: OwnerKeyAnswerOptions<Quota>,
@@ -173,25 +176,52 @@ async function answerOnOwnerKey<Quota extends { isAllowed: boolean }>(
   try {
     return Response.json(await options.generate(options.client, quota));
   } catch (error) {
-    await options.restore(options.database, inviteId, timestamp);
+    const isBilled = error instanceof GenerationError && error.isBilled;
+    if (!isBilled) {
+      await giveBack(options, inviteId, timestamp);
+    }
     if (!(error instanceof GenerationError)) {
       throw error;
     }
     // Which kind is the owner's to know: their key, their limits. The visitor may try again.
     console.error(`Anthropic gave no answer on the owner's key (${error.kind}):`, error.message);
-    return refuse(502, 'generation_failed', getFailureMessage(error));
+    // A request that stays counted tells the page what is left, so its number follows.
+    const hasRemaining = isBilled && 'remainingToday' in quota;
+    const remaining = hasRemaining ? { remainingToday: quota.remainingToday } : {};
+    return refuse(502, 'generation_failed', getFailureMessage(error), remaining);
+  }
+}
+
+/** Takes the count back. A database that fails here must not hide why Claude gave nothing. */
+async function giveBack<Quota extends { isAllowed: boolean }>(
+  options: OwnerKeyAnswerOptions<Quota>,
+  inviteId: number,
+  timestamp: number,
+): Promise<void> {
+  try {
+    await options.restore(options.database, inviteId, timestamp);
+  } catch (error) {
+    console.error(`Could not give the count back to invite ${inviteId}:`, error);
   }
 }
 
 function getFailureMessage(error: GenerationError): string {
   if (error.kind === 'declined') {
-    return 'Claude declined to answer this prompt. Try describing the playlist another way.';
+    return 'Claude declined to answer this prompt, which still counted against your invite. Try describing the playlist another way.';
+  }
+  if (error.isBilled) {
+    return 'The answer from Claude could not be used, and it still counted against your invite. Try again, or ask for fewer songs.';
   }
   return 'Claude could not be asked just now. Nothing was counted against your invite: try again.';
 }
 
-function refuse(status: number, code: RefusalCode, message: string): Response {
-  return Response.json({ error: { code, message } }, { status });
+function refuse(
+  status: number,
+  code: RefusalCode,
+  message: string,
+  extra: Record<string, unknown> = {},
+): Response {
+  return Response.json({ error: { code, message }, ...extra }, { status });
 }
 
 /**

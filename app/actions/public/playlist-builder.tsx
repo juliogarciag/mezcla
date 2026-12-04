@@ -6,7 +6,9 @@ import {
   PROMPT_MAX_LENGTH,
   readPlaylistRequest,
   SONG_COUNTS,
-} from '../playlist/public/playlist-generation.ts';
+  SONG_TEXT_MAX_LENGTH,
+  type Song,
+} from './playlist-generation.ts';
 import {
   AppleMusicError,
   clearAppleMusicSignIn,
@@ -79,6 +81,7 @@ export const PlaylistBuilder = clientEntry(
     let errorMessage = '';
     let appleMusicStatus: AppleMusicStatus = 'loading';
     let appleMusicNotice = '';
+    let isAppleMusicNotConfigured = false;
     let generationPath: GenerationPath | null = null;
     let savedPlaylistId: string | null = null;
     // Null without an invite. It follows what the server says after each request.
@@ -131,6 +134,8 @@ export const PlaylistBuilder = clientEntry(
         appleMusicNotice = '';
       } catch (error) {
         appleMusicStatus = 'unavailable';
+        isAppleMusicNotConfigured =
+          error instanceof AppleMusicError && error.kind === 'not_configured';
         appleMusicNotice =
           error instanceof AppleMusicError ? error.message : UNKNOWN_FAILURE_MESSAGE;
       }
@@ -247,8 +252,8 @@ export const PlaylistBuilder = clientEntry(
         const result = await requestReplacementSong(
           {
             prompt: prompt.trim(),
-            currentSongs: songs.map((song) => ({ artist: song.artist, title: song.title })),
-            rejectedSong: { artist: rejectedSong!.artist, title: rejectedSong!.title },
+            currentSongs: songs.map(buildRequestSong),
+            rejectedSong: buildRequestSong(rejectedSong!),
           },
           inviteRemaining,
         );
@@ -323,7 +328,8 @@ export const PlaylistBuilder = clientEntry(
       const trackIds = songs
         .map((song) => song.appleMusicId)
         .filter((appleMusicId) => appleMusicId !== null);
-      const canSave = trackIds.length > 0 && phase === 'review';
+      // Not while a song is being replaced: the list that is saved is the list that is shown.
+      const canSave = trackIds.length > 0 && phase === 'review' && replacingId === null;
       if (!canSave) {
         return;
       }
@@ -347,6 +353,10 @@ export const PlaylistBuilder = clientEntry(
     }
 
     function handleReset(): void {
+      // A replacement on its way would land in the next playlist.
+      if (replacingId !== null) {
+        return;
+      }
       stopPreview();
       phase = 'input';
       prompt = '';
@@ -364,7 +374,6 @@ export const PlaylistBuilder = clientEntry(
 
     function buildInputView(): RemixNode {
       const isPromptEmpty = prompt.trim() === '';
-      const isAppleMusicMissing = appleMusicStatus === 'unavailable';
       return (
         <div>
           <textarea
@@ -416,7 +425,9 @@ export const PlaylistBuilder = clientEntry(
           <button
             type="button"
             data-create-playlist
-            disabled={isPromptEmpty || isAppleMusicMissing}
+            // A server without a MusicKit key cannot be fixed by trying again. Anything else
+            // can: the click loads what did not load.
+            disabled={isPromptEmpty || isAppleMusicNotConfigured}
             mix={[
               on('click', handleCreate),
               css({
@@ -473,6 +484,7 @@ export const PlaylistBuilder = clientEntry(
             <button
               type="button"
               data-start-over
+              disabled={replacingId !== null}
               mix={[on('click', handleReset), css({ ...SECONDARY_BUTTON_STYLE, flex: 1 })]}
             >
               Start over
@@ -480,7 +492,7 @@ export const PlaylistBuilder = clientEntry(
             <button
               type="button"
               data-save-playlist
-              disabled={matchedCount === 0}
+              disabled={matchedCount === 0 || replacingId !== null}
               mix={[on('click', handleSave), css({ ...PRIMARY_BUTTON_STYLE, flex: 1 })]}
             >
               Save to Apple Music ({matchedCount})
@@ -611,6 +623,14 @@ export const PlaylistBuilder = clientEntry(
     );
   },
 );
+
+/** A song as a request carries it: the catalog spells some titles longer than a request may. */
+function buildRequestSong(song: Song): Song {
+  return {
+    artist: song.artist.slice(0, SONG_TEXT_MAX_LENGTH),
+    title: song.title.slice(0, SONG_TEXT_MAX_LENGTH),
+  };
+}
 
 const MUTED_TEXT_STYLE = { fontSize: '0.75rem', color: '#9ca3af' };
 

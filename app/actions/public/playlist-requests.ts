@@ -8,7 +8,7 @@ import {
   type PlaylistRequest,
   type ReplacementRequest,
   type Song,
-} from '../playlist/public/playlist-generation.ts';
+} from './playlist-generation.ts';
 import { readOwnKey } from './own-key-storage.ts';
 
 /**
@@ -27,6 +27,8 @@ export type RequestResult<Answer> =
 interface Refusal {
   code: string;
   message: string;
+  /** What the invite has left, when a refused request stayed counted against it. */
+  remainingToday: number | null;
 }
 
 const MILLISECONDS_PER_HOUR = 60 * 60 * 1000;
@@ -53,8 +55,8 @@ export async function requestPlaylist(
   const hasPlaylistLeft = knownRemaining !== null && knownRemaining > 0;
   if (hasPlaylistLeft) {
     const response = await askMezcla(routes.playlist.generate.href(), request);
-    const body = response.body as { playlist: PlaylistDraft; remainingToday: number };
     if (response.refusal === null) {
+      const body = response.body as { playlist: PlaylistDraft; remainingToday: number };
       return {
         isAnswered: true,
         answer: body.playlist,
@@ -62,15 +64,22 @@ export async function requestPlaylist(
         inviteRemaining: body.remainingToday,
       };
     }
-    // Used up since the page was rendered, or revoked: the visitor's own key is next.
+    // Used up since the page was rendered, revoked, or a server with no key for invites: the
+    // visitor's own key is next.
     const code = response.refusal.code;
     const isUsedUp = code === 'quota_used_up';
     const isInviteGone = code === 'no_invite';
-    const canFallBack = isUsedUp || isInviteGone;
-    if (!canFallBack) {
-      return { isAnswered: false, message: response.refusal.message, inviteRemaining };
+    const isServerWithoutKey = code === 'not_configured';
+    const canFallBack = isUsedUp || isInviteGone || isServerWithoutKey;
+    const shouldStop = !canFallBack || (isServerWithoutKey && readOwnKey() === null);
+    if (shouldStop) {
+      return {
+        isAnswered: false,
+        message: response.refusal.message,
+        inviteRemaining: response.refusal.remainingToday ?? inviteRemaining,
+      };
     }
-    knownRemaining = isUsedUp ? 0 : null;
+    knownRemaining = getRemainingAfterRefusal(code, knownRemaining);
   }
   const ownKey = readOwnKey();
   if (ownKey === null) {
@@ -102,7 +111,8 @@ export async function requestReplacementSong(
     }
     const code = response.refusal.code;
     const isInviteGone = code === 'no_invite';
-    const canFallBack = isInviteGone || code === 'replacement_limit_reached';
+    const isLimitReached = code === 'replacement_limit_reached';
+    const canFallBack = isInviteGone || isLimitReached || code === 'not_configured';
     if (!canFallBack) {
       return { isAnswered: false, message: response.refusal.message, inviteRemaining };
     }
@@ -135,7 +145,11 @@ async function askMezcla(
     body = await response.json();
   } catch {
     return {
-      refusal: { code: 'unreachable', message: 'Mezcla could not be reached. Try again.' },
+      refusal: {
+        code: 'unreachable',
+        message: 'Mezcla could not be reached. Try again.',
+        remainingToday: null,
+      },
       body: null,
     };
   }
@@ -150,9 +164,29 @@ function readRefusal(body: unknown): Refusal {
   const isRefusal =
     isRecord(error) && typeof error.code === 'string' && typeof error.message === 'string';
   if (!isRefusal) {
-    return { code: 'unknown', message: 'Mezcla could not build the playlist. Try again.' };
+    return {
+      code: 'unknown',
+      message: 'Mezcla could not build the playlist. Try again.',
+      remainingToday: null,
+    };
   }
-  return error as unknown as Refusal;
+  const remainingToday = (body as Record<string, unknown>).remainingToday;
+  return {
+    code: (error as Record<string, unknown>).code as string,
+    message: (error as Record<string, unknown>).message as string,
+    remainingToday: typeof remainingToday === 'number' ? remainingToday : null,
+  };
+}
+
+/** What is known of the invite after Mezcla refused with a code the own key may cover. */
+function getRemainingAfterRefusal(code: string, inviteRemaining: number | null): number | null {
+  if (code === 'quota_used_up') {
+    return 0;
+  }
+  if (code === 'no_invite') {
+    return null;
+  }
+  return inviteRemaining;
 }
 
 /** Asks Anthropic from this browser, with the visitor's own key. */

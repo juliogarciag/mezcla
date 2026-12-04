@@ -100,8 +100,6 @@ const VERBS = [
   'search',
   'save',
   'connect',
-  'play',
-  'pause',
   'request',
 ];
 const NOT_A_VERB = `/^(?!_*(?:${VERBS.join('|')})(?:[A-Z0-9_]|$))/`;

@@ -1,5 +1,5 @@
 import { routes } from '../../routes.ts';
-import type { Song } from '../playlist/public/playlist-generation.ts';
+import type { Song } from './playlist-generation.ts';
 
 /**
  * Everything the app does with Apple Music, all of it in the browser (docs/decisions/0003):
@@ -190,7 +190,17 @@ export async function savePlaylist(
   return readFirstId(body) ?? 'unknown';
 }
 
-async function loadMusicKitInstance(): Promise<MusicKitInstance> {
+// The page's load and a click may both ask while nothing is ready: they share one attempt.
+let musicKitInstanceLoading: Promise<MusicKitInstance> | undefined;
+
+function loadMusicKitInstance(): Promise<MusicKitInstance> {
+  musicKitInstanceLoading ??= initMusicKit().finally(() => {
+    musicKitInstanceLoading = undefined;
+  });
+  return musicKitInstanceLoading;
+}
+
+async function initMusicKit(): Promise<MusicKitInstance> {
   const token = await loadDeveloperToken();
   const isConfigured = musicKit !== undefined && musicKit.developerToken === token;
   if (isConfigured) {
@@ -347,9 +357,13 @@ function readCatalogSong(body: unknown): CatalogSong | null {
 
 /** The id of the visitor's folder named FOLDER_NAME, or null when their library has none. */
 async function findFolderId(session: AppleMusicSession): Promise<string | null> {
-  let path: string | null = '/v1/me/library/playlist-folders?limit=100';
+  let path: string | null = '/v1/me/library/playlist-folders';
   for (let page = 0; page < FOLDER_PAGE_LIMIT && path !== null; page += 1) {
     const response = await fetchApi(session, new URL(path, API_URL));
+    // A library with no folders at all.
+    if (response.status === 404) {
+      return null;
+    }
     if (!response.ok) {
       throw new AppleMusicError('unavailable', 'Apple Music did not list your playlist folders.');
     }

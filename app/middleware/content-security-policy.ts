@@ -1,12 +1,5 @@
 import { csp, type CspPolicyFactory } from 'remix/middleware/csp';
 
-/**
- * What a page may load, sent as the `Content-Security-Policy` header of every HTML response.
- * Scripts and styles run only when they carry the request's nonce: `render()` stamps the tags it
- * generates, and a tag written by hand takes `nonce={getCspNonce(context)}`. A script that
- * someone managed to inject has no nonce, so the browser refuses it. The modules a script with
- * the nonce imports are allowed with it, which is how the browser's code under /assets/ loads.
- */
 /*
  * What the playlist builder loads from other origins, and nothing wider (docs/decisions/0003):
  * - Apple's MusicKit script, which signs the visitor in to Apple Music. It is added to the page
@@ -22,6 +15,13 @@ const ANTHROPIC_API_ORIGIN = 'https://api.anthropic.com';
 const APPLE_ARTWORK_ORIGINS = 'https://*.mzstatic.com';
 const APPLE_PREVIEW_ORIGIN = 'https://audio-ssl.itunes.apple.com';
 
+/**
+ * What a page may load, sent as the `Content-Security-Policy` header of every HTML response.
+ * Scripts and styles run only when they carry the request's nonce: `render()` stamps the tags it
+ * generates, and a tag written by hand takes `nonce={getCspNonce(context)}`. A script that
+ * someone managed to inject has no nonce, so the browser refuses it. The modules a script with
+ * the nonce imports are allowed with it, which is how the browser's code under /assets/ loads.
+ */
 const buildPolicy = ((input) => ({
   defaultSrc: ["'self'"],
   scriptSrc: [`'nonce-${input.nonce}'`, MUSICKIT_SCRIPT_ORIGIN],

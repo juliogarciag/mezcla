@@ -5,4 +5,6 @@ pnpm-lock.yaml
 dist/
 .worktrees/
 .claude/
+.scratch/
+.wrangler/
 tools/**/proof/

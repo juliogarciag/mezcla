@@ -1,6 +1,6 @@
 **The project**
 
-Mezcla is a public web app that turns a prompt into an Apple Music playlist. Anyone can use it with their own Anthropic API key, kept in their browser's local storage; people holding an invite code use the owner's key, up to 20 playlists a day per code. It is at its start: the repository holds the tooling only, and the stack (Remix 3 on Cloudflare Workers with D1) is not set up yet.
+Mezcla is a public web app that turns a prompt into an Apple Music playlist. Anyone can use it with their own Anthropic API key, kept in their browser's local storage; people holding an invite code use the owner's key, up to 20 playlists a day per code. It is at its start: the repository holds a running skeleton (Remix 3 on a Cloudflare Worker, a D1 database, sessions, and code that runs in the browser) and no product feature yet. Nothing has been created on Cloudflare: `wrangler.jsonc` holds a placeholder for the production database.
 
 This file describes the structure the repository has and is growing into. Correct it in the same PR whenever what you build differs from what it says.
 
@@ -11,8 +11,8 @@ This file describes the structure the repository has and is growing into. Correc
 - The new session takes over the ticket: it assigns the ticket to itself and does everything below.
   - Size the ticket first. State Small, Medium or Large with a one-line reason, then proceed; nobody has to confirm. A `size:S`, `size:M` or `size:L` label overrides it. When a ticket fits no tier, pick the next one up.
     - Small: docs, config, or a data-only change. 1 independent review. Verified by running the change once.
-    - Medium: <Fill in: what an ordinary feature looks like in this architecture>. 2 independent reviews.
-    - Large: <Fill in: core, a change to how modules talk to each other, new architecture, anything needing an ADR>. 3 independent reviews and an ADR.
+    - Medium: an ordinary feature built from the pieces that exist: routes, a controller and its pages under `app/actions/`, queries under `app/data/`, a migration, client entries in a `public/` folder. 2 independent reviews.
+    - Large: a change to what every feature stands on: `worker.ts`, the middleware stack in `app/router.ts`, the session storage, the content security policy, `tools/build-browser.js` or the browser entry module, a new binding or external service, or anything that needs an ADR. 3 independent reviews and an ADR.
     - A security pass is added to any tier when the change adds a dependency or reads anything from outside the app: storage, the URL, a file, the network.
   - Review rounds are capped: apply must-fix findings and re-review once. If the second round still finds a must-fix, fix it and say so in the PR; there is no third round. Should-fix findings go into one unreviewed follow-up commit or into a ticket.
   - A ticket whose result is only findings reports them in its final message and proposes tickets. It gets no worktree, branch or PR.
@@ -25,7 +25,7 @@ This file describes the structure the repository has and is growing into. Correc
 
 - The work is done only when it has been verified in its entirety from the perspective of its highest-level user. For a user-facing change that means driving the real app, equal in scope to an end-to-end test. Passing unit tests is not that.
 - Decide what you will verify before you build, and write it in the ticket as a checklist.
-- Verification scripts and their output are working files, not part of the change. Keep them out of the PR: write them in a scratch folder, starting from a copy of `tools/verification-template/`.
+- Verification scripts and their output are working files, not part of the change. Keep them out of the PR: write them in `.scratch/{ticketNumber}-{ticketKebabTitle}/` inside the worktree (gitignored), starting from a copy of `tools/verification-template/`. Its README has the commands.
 - Proof is what a reviewer looks at: screenshots, a recording when the change is in how something moves, the scripts' pass/fail output. Push it to a branch named `proof/{ticketNumber}-{ticketKebabTitle}` that is never merged, and link it from the PR by commit SHA.
 - A check that should keep holding after this ticket becomes a real test in the suite. Everything else is thrown away with the scratch folder.
 - In scripts that drive the real app, assert on the app's state, read through the debug handle below. Never assert on frame counts, pixel counts or wall-clock timing: those fail on a loaded machine and say nothing about the product. Anything timing-sensitive is tested headlessly, where time is under the test's control.
@@ -33,37 +33,67 @@ This file describes the structure the repository has and is growing into. Correc
 
 **Stack**
 
-- TypeScript (strict), pnpm, <bundler>, Vitest for tests, Playwright for scripts that drive the real app.
+- TypeScript (strict), pnpm, Vitest for tests, Playwright for scripts that drive the real app.
+- Two bundlers, one command. Wrangler bundles and runs the Worker (`worker.ts`). Before it does, it runs `tools/build-browser.js`, where esbuild bundles the code for the browser into `dist/browser/`, which Cloudflare serves as static assets. `pnpm dev` and `pnpm release` do both; there is no other build step. See `docs/decisions/0001-browser-code-is-bundled-at-build-time.md`.
 - One package: the root `package.json` holds every dependency and script.
 - Look for a library or a platform feature before hand-writing infrastructure.
-- <Fill in: frameworks, and anything deliberately not used.>
+- Remix 3 (the `remix` package): `remix/router` and `remix/routes` for routing, `remix/component` for UI rendered on the server and hydrated in the browser, `remix/session` and `remix/cookie` with their middleware for sessions. Its guides and API docs are in `node_modules/remix/INDEX.md`; read the guide for an area before building in it.
+- Cloudflare Workers is the runtime and D1 the database. Queries are SQL through D1's own API in `app/data/`; schema changes are SQL files in `migrations/`.
+- Deliberately not used: `remix/assets` and import maps (they need a file system at request time, which a Worker does not have: ADR 1), `remix/data-table` (its SQLite driver needs a synchronous client, D1 is asynchronous), Remix's Node-only pieces (`remix/node-fetch-server`, `remix/middleware/static`, `remix/session-storage/fs`, `remix test`), and Cloudflare's global types (see `tsconfig.json`: import them by name from `@cloudflare/workers-types`).
+- There is no login. A session is a browser, not a person.
 
 **Repository layout**
 
 ```
-<Fill in: one line per folder that has a rule attached to it.>
+worker.ts                       The Worker entry. The only file that reads the platform's bindings (`env`).
+wrangler.jsonc                  The Worker's bindings, its build command and its static assets.
+migrations/                     D1 migrations: numbered SQL files, applied in order, never edited once merged.
+app/routes.ts                   Every URL of the app. Links are built from it (`routes.home.href()`), never typed out.
+app/router.ts                   The middleware stack, and which controller answers which routes.
+app/actions/                    Controllers, and the UI only they render. `controller.tsx` answers the top-level
+                                routes; a nested route map gets `app/actions/<route key>/controller.ts(x)`. A page
+                                or component that one controller renders sits next to it (`home-page.tsx`).
+app/data/                       Everything that reads or writes D1 or the session. The only folder with SQL in it.
+app/middleware/                 Middleware that loads something onto the request context.
+app/ui/                         Components shared by more than one route area (`document.tsx`).
+app/**/public/                  The only code the browser is served. A `public/` folder sits next to its narrowest
+                                owner (`app/actions/public/`, `app/ui/public/`); a `*.dev.ts` module in one is
+                                built in development only.
+app/ui/public/entry.ts          The browser's entry module, loaded by every page. `entry.dev.ts` is its
+                                development build, with the debug handle.
+app/test-database.ts            The local D1 that tests run on, with every migration applied.
+tools/build-browser.js          Bundles the `public/` folders into `dist/browser/` (gitignored).
 docs/decisions/                 Architecture decision records.
 tools/verification-template/    The maintained starting point for a ticket's verification scripts.
 ```
 
 **Architecture rules (non-negotiable)**
 
-<Fill in. Write each rule so that it ends by naming what enforces it: the lint rule, the tsconfig setting, or "reviews check". A rule nothing enforces is a wish.>
+Each rule ends by naming what enforces it.
 
-Two rules every project needs in some form:
-
-- Say which shared files a feature may touch, one line each. Everything else a feature adds lives in its own folder, so parallel agents rarely edit the same file.
-- Dev builds expose one debug handle (`window.__app` or the equivalent) that lets a script read the app's state and derive expected values from it instead of hardcoding numbers. It is stripped from production builds. Add to it when a check needs something new, and list the addition here.
+- The app is `createAppRouter(options)`: everything it takes from the platform (the database, the secrets) comes in through `AppRouterOptions`. Nothing under `app/` reads `env`, `process.env` or `cloudflare:workers`, so a test builds the whole app with a local D1 (reviews check).
+- SQL lives in `app/data/` and `migrations/` only. Controllers and middleware call functions from `app/data/` (reviews check).
+- Session rows are written by `app/data/session-storage.ts` only. What a feature keeps in the session has its own module in `app/data/` that owns its key and checks what it reads (`session-count.ts`); controllers never call `session.get` or `session.set` themselves (reviews check). A visitor who stores nothing gets no cookie and no row (the router test for the home page).
+- A request that changes something is a POST, so `cop()` in the router refuses it when another site sent it (the router tests for a cross-site POST).
+- Every page is sent with the content security policy in `app/middleware/content-security-policy.ts`: scripts and styles need the request's nonce. `render()` stamps what it generates; a `<script>` or `<style>` written by hand takes `nonce={getCspNonce(context)}`, passed to the component as a prop. No inline event handlers or `style` attributes. Loading anything from another origin (an image, a font, a `fetch` to an API) is a change to that policy (the router test for the policy; the browser refuses the rest, and the verification harness fails on what the browser refuses).
+- The browser is served only modules in a `public/` folder under `app/`, with everything they import. A module in one never imports from `app/data/`, `app/middleware/`, `app/router.ts` or `worker.ts`, and never holds a secret: importing it publishes it. Its relative imports stay in its own folder or go to another `public/` folder or to `app/routes.ts` (lint).
+- A component that runs in the browser is a client entry: `clientEntry('<URL of its module>#<ExportName>', function ExportName(handle) { ... })` in a `public/` folder, where the URL is `/assets/` followed by the module's path with `.js` for its extension (`app/client-entries.test.ts`). Its props cross to the browser as JSON: plain data only. Setup and render also run on the server, so `window`, `document` and `localStorage` are touched only in event handlers and queued tasks (reviews check).
+- A component takes props and renders; it never queries, wherever it lives (reviews check).
+- The shared files a feature may touch: `app/routes.ts` (its routes), `app/router.ts` (one `router.map` line), `eslint.config.js` (a new verb), and a new file in `migrations/`. Everything else a feature adds goes in its own files: its controller and the UI only that controller renders under `app/actions/`, its queries under `app/data/`. A component moves to `app/ui/` when a second route area needs it (reviews check).
+- Development builds expose one debug handle, `window.__app`, set by `app/ui/public/entry.dev.ts` once the page has hydrated. It lets a script read the app's state and derive expected values from it instead of hardcoding numbers. Production builds do not have it: `tools/build-browser.js` builds `*.dev.ts` modules only when `MEZCLA_BUILD=development`, which only `pnpm dev` sets (verify with `pnpm wrangler deploy --dry-run --outdir <folder>` and a search of that folder and `dist/browser/` for `__app`). A component adds its state with `recordDebugState(name, readState)` from a queued task. Add to it when a check needs something new, and list the addition here. What it has:
+  - `window.__app.readState()` returns one field for each recorded name.
+  - `clickCounter`: `{ count }`, the home page's click counter.
+- State the browser cannot see is read from the local D1: `pnpm wrangler d1 execute mezcla --local --command "..."`, or `readDatabase(sql)` in a verification script.
 
 **Naming**
 
 A name is read on one line of a diff by someone who cannot jump to where it is declared. The line a name stands on must be enough to know what kind of thing it is and whose it is. Lint enforces the first five.
 
-- Every function's name starts with a verb from the `VERBS` list in `eslint.config.js`: `getUser`, `buildQuery`, `isExpired`. A new verb is added there in the PR that needs it. `get` reads what is already there, `find` may return nothing, `build` and `make` put something together from arguments, `create` makes something that lives on and keeps state, `is`/`has`/`can`/`should` answer yes or no.
+- Every function's name starts with a verb from the `VERBS` list in `eslint.config.js`: `getUser`, `buildQuery`, `isExpired`. A new verb is added there in the PR that needs it. Remix names two kinds of function itself: a component is a noun in PascalCase (`HomePage`), and a controller's actions are keyed by the names of their routes (`home`). `get` reads what is already there, `find` may return nothing, `build` and `make` put something together from arguments, `create` makes something that lives on and keeps state, `is`/`has`/`can`/`should` answer yes or no.
 - A boolean's name says it is one: `isReady`, `hasLoaded`, never `ready` or `loaded`.
 - A parameter is named, never destructured, and its fields are read through it: `formatUser(user)` and `user.name`.
 - A name is a technical term, not part of a sentence: no articles or pronouns in it.
-- A name is never a bare preposition: `position`, `start` and `end`, `min` and `max`, not `at`, `from`, `to`.
+- A name is never a bare preposition: `position`, `start` and `end`, `min` and `max`, not `at`, `from`, `to`. The one exception is `on`, Remix's event mixin, which a component (`*.tsx`) imports under its own name.
 - Prefer the usual word of the trade to a description in plain English.
 - Name a function by what the caller gets, not by how it works inside. If you cannot, it is probably doing two things: split it.
 - Spell names out: `pendingRequests`, not `pending`; `translation`, not `t`.
@@ -85,6 +115,8 @@ A name is read on one line of a diff by someone who cannot jump to where it is d
 **Tests**
 
 - Tests sit next to the code as `*.test.ts` and run headless.
+- The app is tested through its router: build it with `createAppRouter` on `createTestDatabase()` (a local Miniflare D1 with every migration applied) and call `router.fetch`. Nothing is mocked below the router.
+- Static assets are not served by `router.fetch`, and no test runs a browser: that a component hydrates is verified by driving the real app.
 - A test file reads top-down: imports, `describe` blocks, then fixtures and helpers under a `// ---- Helpers ----` comment.
 - `*.test.ts` is marked `linguist-generated` in `.gitattributes`, so a PR shows the product code first.
 
@@ -92,19 +124,23 @@ A name is read on one line of a diff by someone who cannot jump to where it is d
 
 ```
 pnpm install
-pnpm dev          # PORT=<n> pnpm dev pins the port
+cp .dev.vars.example .dev.vars   # once: the local session secret
+pnpm db:migrate                  # applies migrations/ to the local D1 under .wrangler/
+pnpm dev                         # PORT=<n> pnpm dev pins the port (5200 without it)
+pnpm build:browser               # the production browser bundle alone; pnpm dev and pnpm release run it themselves
 pnpm test
 pnpm typecheck
 pnpm lint
 pnpm format
-pnpm check        # everything CI runs
+pnpm check                       # everything CI runs
+pnpm release                     # wrangler deploy. Not before the production database exists: see wrangler.jsonc
 ```
 
 Before opening a PR, `pnpm install && pnpm check` must pass. Layout is Prettier's; every `if`, `else` and loop has braces (lint).
 
 **Worktrees and ports**
 
-- Each ticket's worktree lives under `.worktrees/` (gitignored) and needs its own `pnpm install`.
+- Each ticket's worktree lives under `.worktrees/` (gitignored) and needs its own `pnpm install`, `.dev.vars` and `pnpm db:migrate`: the local D1 is under the worktree's `.wrangler/`, so worktrees do not share data.
 - Nothing hardcodes a port. Pick one per ticket that no other session is likely to use (for example `5200 + ticketNumber`), and use different ports for verification scripts than for the server left running for the human.
 - Put the exact `PORT=<n> pnpm dev` line in the final message so the human can restart it.
 

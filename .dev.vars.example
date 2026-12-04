@@ -1,0 +1,6 @@
+# Copy to .dev.vars for `pnpm dev`. In production these are Worker secrets:
+# `pnpm wrangler secret put <NAME>`.
+
+# Signs the session cookie. This value is for local development only; production takes a long
+# random string: `openssl rand -base64 32`.
+SESSION_SECRET=local-development-only

@@ -9,7 +9,8 @@
 // Test files are entries, so `export const __testing__` is in use as long as a test imports it.
 {
   "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-  // Where the app starts. Change it when the project's entry is another file.
-  "entry": ["src/main.ts"],
-  "project": ["src/**/*.ts"],
+  // Where the app starts is `main` in wrangler.jsonc (worker.ts), which knip reads by itself. The
+  // browser starts at the entry module, which no file imports: the document loads it by URL.
+  "entry": ["app/ui/public/entry.ts", "app/ui/public/entry.dev.ts"],
+  "project": ["app/**/*.{ts,tsx}"],
 }

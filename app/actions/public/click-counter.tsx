@@ -14,13 +14,14 @@ export const ClickCounter = clientEntry(
   '/assets/app/actions/public/click-counter.js#ClickCounter',
   function ClickCounter(handle: Handle<ClickCounterProps>) {
     let count = handle.props.initialCount;
+    const signal = handle.signal;
 
     // A queued task runs in the browser only, once the component is in the page.
     handle.queueTask(() => {
       recordDebugState({
         name: 'clickCounter',
         readState: () => ({ count }),
-        signal: handle.signal,
+        signal,
       });
     });
 

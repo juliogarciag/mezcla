@@ -44,6 +44,7 @@ describe('the browser bundle', () => {
       'app/actions/home-page.tsx',
       'app/actions/routes.ts',
       'app/publicity/thing.ts',
+      'app/data/old_node_modules/thing.ts',
       'worker.ts',
     ]);
 
@@ -52,6 +53,7 @@ describe('the browser bundle', () => {
       'app/actions/home-page.tsx',
       'app/actions/routes.ts',
       'app/publicity/thing.ts',
+      'app/data/old_node_modules/thing.ts',
       'worker.ts',
     ]);
   });

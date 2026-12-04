@@ -297,7 +297,7 @@ export default defineConfig([
   // `__testing__` exports exist for tests only. This block replaces the rule's whole setting for
   // the files it matches, so it repeats READABLE.
   {
-    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}'],
+    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.{js,mjs,ts}'],
     ignores: ['**/*.test.ts'],
     rules: { 'no-restricted-syntax': ['error', TESTING_IMPORT, ...READABLE] },
   },
@@ -324,6 +324,8 @@ export default defineConfig([
               // Refused: a relative import that is none of `./...` (its own folder),
               // `../[...]/public/...` (another public folder) and `../[...]/routes.ts`.
               regex: BROWSER_IMPORT_OUTSIDE_PUBLIC,
+              // A type is erased by the build: importing one publishes nothing.
+              allowTypeImports: true,
               message:
                 'Browser code imports only from `public/` folders and app/routes.ts: what it imports is served to everyone.',
             },
@@ -355,7 +357,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}'],
+    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.ts'],
     languageOptions: {
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },

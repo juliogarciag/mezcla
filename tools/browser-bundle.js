@@ -88,7 +88,7 @@ function isPublicModule(modulePath) {
  */
 function findPrivateModules(bundledPaths) {
   return bundledPaths.filter((path) => {
-    const isAppModule = !path.includes('node_modules/');
+    const isAppModule = !path.startsWith('node_modules/');
     const isPublic = /^app\/(.+\/)?public\//.test(path) || path === ROUTES_MODULE;
     return isAppModule && !isPublic;
   });

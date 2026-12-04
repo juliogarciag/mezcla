@@ -1,6 +1,6 @@
 **The project**
 
-Mezcla is a public web app that turns a prompt into an Apple Music playlist. Anyone can use it with their own Anthropic API key, kept in their browser's local storage; people holding an invite code use the owner's key, up to 20 playlists a day per code. It is at its start: the repository holds a running skeleton (Remix 3 on a Cloudflare Worker, a D1 database, sessions, and code that runs in the browser) and no product feature yet. Nothing has been created on Cloudflare: `wrangler.jsonc` holds a placeholder for the production database.
+Mezcla is a public web app that turns a prompt into an Apple Music playlist. Anyone can use it with their own Anthropic API key, kept in their browser's local storage; people holding an invite code use the owner's key, up to 20 playlists a day per code. It is at its start: the repository holds the stack (Remix 3 on a Cloudflare Worker, a D1 database, sessions, and code that runs in the browser) and the gate (invite codes with a daily quota, and the visitor's own key in local storage: `docs/decisions/0002-access-is-an-invite-on-the-session-or-a-key-in-the-browser.md`). Nothing builds a playlist yet. Nothing has been created on Cloudflare: `wrangler.jsonc` holds a placeholder for the production database.
 
 This file describes the structure the repository has and is growing into. Correct it in the same PR whenever what you build differs from what it says.
 
@@ -52,9 +52,10 @@ app/routes.ts                   Every URL of the app. Links are built from it (`
 app/router.ts                   The middleware stack, and which controller answers which routes.
 app/actions/                    Controllers, and the UI only they render. `controller.tsx` answers the top-level
                                 routes; a nested route map gets `app/actions/<route key>/controller.ts(x)`. A page
-                                or component that one controller renders sits next to it (`home-page.tsx`).
-app/data/                       Everything that reads or writes D1 or the session. The only folder with SQL in it.
-app/middleware/                 Middleware that loads something onto the request context.
+                                or component that one controller renders sits next to it (`home-page.tsx`,
+                                `invite/invite-page.tsx`).
+app/data/                       Everything that reads or writes D1 or the session. The app's only SQL, with `migrations/`.
+app/middleware/                 Middleware that loads something onto the request context (`access.ts`: `context.access`).
 app/ui/                         Components shared by more than one route area (`document.tsx`).
 app/**/public/                  The only code the browser is served. A `public/` folder sits next to its narrowest
                                 owner (`app/actions/public/`, `app/ui/public/`).
@@ -62,6 +63,8 @@ app/ui/public/entry.ts          The browser's entry module, loaded by every page
 tools/browser-bundle.js         Bundles the `public/` folders. `tools/build-browser.js` runs it for Wrangler,
                                 into `dist/browser/` (gitignored).
 tools/test-database.ts          The local D1 that tests run on, with every migration applied.
+tools/invite.ts                 The owner's scripts that create, list and revoke invites (`pnpm invite:*`).
+tools/invite-commands.ts        The SQL those scripts run: the only SQL outside `app/data/` and `migrations/` but tests'.
 docs/decisions/                 Architecture decision records.
 tools/verification-template/    The maintained starting point for a ticket's verification scripts.
 ```
@@ -72,18 +75,24 @@ Each rule ends by naming what enforces it.
 
 - The app is `createAppRouter(options)`: everything it takes from the platform (the database, the secrets) comes in through `AppRouterOptions`. Nothing under `app/` reads `env`, `process.env` or `cloudflare:workers`, so a test builds the whole app with a local D1 (lint for `process` and Node's other globals; reviews check the rest).
 - The app's SQL lives in `app/data/` and `migrations/` only. Controllers and middleware call functions from `app/data/`. Tests and verification scripts query the database themselves, to check what the app wrote or to set up a case (reviews check).
-- The app writes session rows in `app/data/session-storage.ts` only. What a feature keeps in the session has its own module in `app/data/` that owns its key and checks what it reads (`session-count.ts`); controllers never call `session.get` or `session.set` themselves (reviews check). A visitor who stores nothing gets no cookie and no row (the router test for the home page).
+- Invites are created and revoked by the owner's scripts only: their SQL is in `tools/invite-commands.ts`, and nothing under `app/` writes to the `invites` table. `wrangler d1 execute` takes SQL as text, so that module puts in only numbers it checked and text it quoted (`tools/invite-commands.test.ts`; reviews check the rest).
+- The app writes session rows in `app/data/session-storage.ts` only. What a feature keeps in the session has its own module in `app/data/` that owns its key and checks what it reads (`session-invite.ts`); controllers never call `session.get` or `session.set` themselves (reviews check). A visitor who stores nothing gets no cookie and no row, and a session that loses the last thing it held is destroyed (the router tests for the home page and for leaving an invite).
+- What a request may do on the owner's Anthropic key is `context.access`, set by `app/middleware/access.ts` on every request: `{ kind: 'none' }`, or `{ kind: 'invite', invite }` when the session's invite exists and is not revoked. Controllers and the playlist builder read `context.access`; only that middleware calls `readSessionInviteId`, because the id in the session says what was redeemed, not that it still stands (the router tests for a revoked invite; reviews check).
+- A playlist built on the owner's key is counted first, by `consumeInvitePlaylist` in `app/data/invites.ts`, and built only when it answers `isAllowed` (`app/data/invites.test.ts`). Nothing else writes to `invite_usage` (reviews check).
+- An invite code is in a POST body or in a URL fragment, never in a path or a query, so it stays out of request logs. Only its SHA-256 is stored (`app/data/invite-code.ts`; the router test for a code in the URL). A link redeems by itself only in a session without an invite: a link must not swap the invite a visitor has (reviews check).
+- The visitor's own Anthropic key never reaches the server. `app/actions/public/own-key-storage.ts` is the only module that reads or writes it; its field is in no `<form>` and has no `name`, and exists only once the component has hydrated; no request to Mezcla carries it and no debug state holds it (reviews check; a ticket that touches it records the page's requests in its verification).
 - A request that changes something is a POST, so `cop()` in the router refuses it when another site sent it (the router tests for a cross-site POST).
 - Every page is sent with the content security policy in `app/middleware/content-security-policy.ts`: scripts and styles need the request's nonce. `render()` stamps what it generates; a `<script>` or `<style>` written by hand takes `nonce={getCspNonce(context)}`, passed to the component as a prop. No inline event handlers or `style` attributes. Loading anything from another origin (an image, a font, a `fetch` to an API) is a change to that policy (the router test for the policy; the browser refuses the rest, and the verification harness fails on what the browser refuses).
 - The browser is served only modules in a `public/` folder under `app/`, with everything they import, so importing a module from one publishes it. A public module imports packages, its own folder, other `public/` folders and `app/routes.ts`, and nothing else of the app; `app/routes.ts` imports nothing of the app. No public module holds a secret (the build throws when the bundle holds any other module of the app: `tools/browser-bundle.js`; lint flags the import earlier).
 - Code outside `public/` folders runs in the Worker only and never touches `window`, `document` or `localStorage` (lint).
 - A component that runs in the browser is a client entry: `clientEntry('<URL of its module>#<ExportName>', function ExportName(handle) { ... })` in a `public/` folder, where the URL is `/assets/` followed by the module's path with `.js` for its extension, and the component is exported under the name in the id (`tools/browser-bundle.test.ts`, which also checks that every `/assets/` URL written in `app/` is a file the build writes). Its props cross to the browser as JSON: plain data only. Setup and render also run on the server, so `window`, `document` and `localStorage` are touched only in event handlers and queued tasks (reviews check).
 - A component takes props and renders; it never queries, wherever it lives (reviews check).
-- The shared files a feature may touch: `app/routes.ts` (its routes), `app/router.ts` (one `router.map` line), `eslint.config.js` (a new verb), `AGENTS.md` (what it adds to the debug handle), and a new file in `migrations/`. Everything else a feature adds goes in its own files: its controller and the UI only that controller renders under `app/actions/`, its queries under `app/data/`. A component moves to `app/ui/` when a second route area needs it (reviews check).
+- The shared files a feature may touch: `app/routes.ts` (its routes), `app/router.ts` (one `router.map` line), `eslint.config.js` (a new verb), `package.json` (a script of its own), `AGENTS.md` (what it adds to the debug handle), and a new file in `migrations/`. Everything else a feature adds goes in its own files: its controller and the UI only that controller renders under `app/actions/`, its queries under `app/data/`. A component moves to `app/ui/` when a second route area needs it (reviews check).
 - Development builds expose one debug handle, `window.__app`, set by `app/ui/public/entry.ts` once the page has hydrated. It lets a script read the app's state and derive expected values from it instead of hardcoding numbers. Production builds do not have it: the code sits under `if (isDevelopmentBuild)`, a constant that is true only in the bundle `pnpm dev` builds (`MEZCLA_BUILD=development`) and that the build removes with its branch everywhere else (`tools/browser-bundle.test.ts`). Development-only browser code goes under that constant, in a module the Worker does not render.
 - A component adds its state to the handle with `recordDebugState({ name, readState, signal })` from a queued task, where `signal` is `handle.signal` read during setup; the state is forgotten when the component is removed. One live component for each name: a component that can be on a page more than once puts what tells its instances apart in the name (`recordDebugState` throws on a name that is taken). Add to the handle when a check needs something new, and list the addition here (reviews check). What it has:
   - `window.__app.readState()` returns one field for each recorded name.
-  - `clickCounter`: `{ count }`, the home page's click counter.
+  - `ownKey`: `{ status, maskedKey, errorMessage }`, the home page's own key panel. `status` is `unknown` until the browser has read its local storage, then `missing` or `saved`. Never the key.
+  - `redeemInviteForm`: `{ hasPostedLinkCode, hasHeldLinkCode, errorMessage }`, the invite page's form: whether it posted a link's code by itself, or left it in the field because the session has an invite. Never the code.
 
 State the browser cannot see is read from the local D1: `pnpm wrangler d1 execute mezcla --local --command "..."`, or `readDatabase(sql)` in a verification script.
 
@@ -129,6 +138,10 @@ pnpm install
 cp .dev.vars.example .dev.vars   # once: the local session secret
 pnpm db:migrate                  # applies migrations/ to the local D1 under .wrangler/
 pnpm db:migrate:remote           # the same on the production database. Not before it exists: see wrangler.jsonc
+pnpm invite:create <label>       # prints the invite's link and code once. --quota <n> (20, at least 1), --origin <url>
+pnpm invite:list                 # every invite with what it used today
+pnpm invite:revoke <id>          # the invite gives no access from the next request
+                                 # each takes --local (default) or --remote, the production database
 pnpm dev                         # PORT=<n> pnpm dev pins the port (5200 without it)
 pnpm build:browser               # the production browser bundle alone; pnpm dev and pnpm release run it themselves
 pnpm test
@@ -143,7 +156,7 @@ Before opening a PR, `pnpm install && pnpm check` must pass. Layout is Prettier'
 
 **Worktrees and ports**
 
-- Each ticket's worktree lives under `.worktrees/` (gitignored) and needs its own `pnpm install`, `.dev.vars` and `pnpm db:migrate`: the local D1 is under the worktree's `.wrangler/`, so worktrees do not share data.
+- Each ticket's worktree lives under `.worktrees/` (gitignored) and needs its own `pnpm install`, `.dev.vars` and `pnpm db:migrate`: the local D1 is under the worktree's `.wrangler/`, so worktrees do not share data. There is no development bypass of the gate: to use an invite locally, create one with `pnpm invite:create` (it prints the link for `PORT`, or 5200).
 - Nothing hardcodes a port but one default: `pnpm dev` without `PORT` listens on 5200, which is the main checkout's (`.claude/launch.json` starts it there). A worktree always sets `PORT`. Pick one per ticket that no other session is likely to use (for example `5200 + ticketNumber`), and use different ports for verification scripts than for the server left running for the human.
 - Put the exact `PORT=<n> pnpm dev` line in the final message so the human can restart it.
 

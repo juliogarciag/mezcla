@@ -13,7 +13,7 @@ BASE_URL=http://localhost:<verification port> node .scratch/<ticketNumber>-<tick
 - `.scratch/` is gitignored and inside the worktree, so the copy finds the repository's `node_modules` and never reaches the PR.
 - `verify.mjs` holds the checks: replace the skeleton's with one check for each item of the ticket's checklist. `harness.mjs` is what they are written with.
 - A run writes `proof/results.txt` (one PASS or FAIL line for each check, then the total) and a screenshot wherever a check calls `takeScreenshot`. Push that folder to the ticket's `proof/` branch.
-- Every run ends with one more check than the script lists: that the page logged no error, no content security policy violation and no failed request.
+- Every run ends with one more check than the script lists: that the page logged no error, no content security policy violation and no failed request. The browser logs an error for every response with a 4xx status, so a check that asks for one (posting a form that is refused) lists it in `expectedProblems`.
 - Playwright needs its browser once on a machine: `pnpm exec playwright install chromium`.
 
 ## Rules

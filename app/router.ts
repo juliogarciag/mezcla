@@ -6,7 +6,9 @@ import { session } from 'remix/middleware/session';
 import { createRouter, type RouterContext } from 'remix/router';
 
 import { createRootController } from './actions/controller.tsx';
+import { createInviteController } from './actions/invite/controller.tsx';
 import { createDatabaseSessionStorage, SESSION_MAX_AGE_SECONDS } from './data/session-storage.ts';
+import { loadAccess } from './middleware/access.ts';
 import { loadContentSecurityPolicy } from './middleware/content-security-policy.ts';
 import { loadDatabase } from './middleware/database.ts';
 import { routes } from './routes.ts';
@@ -42,6 +44,8 @@ export function createAppRouter(options: AppRouterOptions) {
       cop(),
       session(sessionCookie, createDatabaseSessionStorage(options.database)),
       loadDatabase(options.database),
+      // After session(): asks the database whether the session's invite still gives access.
+      loadAccess(options.database),
       // Before render(), which puts the policy's nonce on the tags it generates.
       loadContentSecurityPolicy(),
       // No asset server: a client entry's id is already the URL the browser loads it from.
@@ -50,6 +54,7 @@ export function createAppRouter(options: AppRouterOptions) {
   });
 
   router.map(routes, createRootController());
+  router.map(routes.invite, createInviteController());
 
   return router;
 }

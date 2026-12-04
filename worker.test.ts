@@ -38,12 +38,36 @@ describe('the Worker entry', () => {
   );
 
   it('serves the app from its bindings', async () => {
-    const response = await worker.fetch(new Request('https://mezcla.test/'), {
-      DB: testDatabase.database,
-      SESSION_SECRET: 'test-secret-of-at-least-32-characters',
-    });
+    const response = await worker.fetch(
+      new Request('https://mezcla.test/'),
+      buildEmptySecretsEnv(),
+    );
 
     expect(response.status).toBe(200);
     expect(await response.text()).toContain('<h1>Mezcla</h1>');
   });
+
+  it('answers "not configured" for the secrets .dev.vars.example leaves empty', async () => {
+    // The same router as the test above: a secret set to nothing is a secret that is not there.
+    const response = await worker.fetch(
+      new Request('https://mezcla.test/playlist/developer-token'),
+      buildEmptySecretsEnv(),
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: 'not_configured' } });
+  });
+
+  // ---- Helpers ----
+
+  function buildEmptySecretsEnv() {
+    return {
+      DB: testDatabase.database,
+      SESSION_SECRET: 'test-secret-of-at-least-32-characters',
+      ANTHROPIC_API_KEY: '',
+      APPLE_TEAM_ID: ' ',
+      APPLE_KEY_ID: '',
+      APPLE_MUSIC_PRIVATE_KEY: '',
+    };
+  }
 });

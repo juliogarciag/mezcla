@@ -4,3 +4,14 @@
 # Signs the session cookie: 32 characters or more. This value is for local development only;
 # production takes a random one: `openssl rand -base64 32`.
 SESSION_SECRET=local-development-only-not-a-secret
+
+# The owner's Anthropic API key: it builds playlists for visitors with an invite. Without it
+# those requests are refused as "not configured"; a visitor's own key still works.
+ANTHROPIC_API_KEY=
+
+# The owner's MusicKit key (https://developer.apple.com/account/resources/authkeys/list): the
+# Team ID, the Key ID, and the contents of the .p8 file on one line, with \n where it has line
+# breaks. Without all three, nobody can connect to Apple Music.
+APPLE_TEAM_ID=
+APPLE_KEY_ID=
+APPLE_MUSIC_PRIVATE_KEY=

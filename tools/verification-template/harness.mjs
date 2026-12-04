@@ -6,6 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inspect, isDeepStrictEqual } from 'node:util';
 
 import { chromium } from 'playwright';
 
@@ -41,7 +42,7 @@ export async function runVerification(options) {
 }
 
 /**
- * The app's state, through the debug handle of development builds (app/ui/public/entry.dev.ts).
+ * The app's state, through the debug handle of development builds (app/ui/public/entry.ts).
  * Assert on this, never on what the page happens to look like.
  */
 export async function readAppState(page) {
@@ -53,7 +54,7 @@ export async function readAppState(page) {
 export function readDatabase(sql) {
   const output = execFileSync(
     'pnpm',
-    ['wrangler', 'd1', 'execute', 'mezcla', '--local', '--json', '--command', sql],
+    ['wrangler', 'd1', 'execute', 'mezcla', '--local', '--json', `--command=${sql}`],
     { cwd: findRepositoryRoot(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
   );
   return JSON.parse(output)[0].results;
@@ -65,10 +66,8 @@ export async function takeScreenshot(page, name) {
 }
 
 export function assertEqual(actual, expected, label) {
-  const actualJson = JSON.stringify(actual);
-  const expectedJson = JSON.stringify(expected);
-  if (actualJson !== expectedJson) {
-    throw new Error(`${label}: expected ${expectedJson}, got ${actualJson}`);
+  if (!isDeepStrictEqual(actual, expected)) {
+    throw new Error(`${label}: expected ${inspect(expected)}, got ${inspect(actual)}`);
   }
 }
 

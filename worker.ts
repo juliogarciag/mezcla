@@ -8,6 +8,9 @@ interface Env {
   SESSION_SECRET?: string;
 }
 
+// A secret someone could guess lets them sign session cookies.
+const MIN_SESSION_SECRET_LENGTH = 32;
+
 type AppRouter = ReturnType<typeof createAppRouter>;
 
 // Built on the first request, which is the first time the bindings can be read.
@@ -16,7 +19,7 @@ let router: AppRouter | undefined;
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
-      return await getRouter(env).fetch(request);
+      return await loadRouter(env).fetch(request);
     } catch (error) {
       console.error(error);
       return new Response('Internal Server Error', { status: 500 });
@@ -24,7 +27,7 @@ export default {
   },
 };
 
-function getRouter(env: Env): AppRouter {
+function loadRouter(env: Env): AppRouter {
   router ??= createAppRouter({
     database: env.DB,
     sessionSecret: readSessionSecret(env),
@@ -33,9 +36,11 @@ function getRouter(env: Env): AppRouter {
 }
 
 function readSessionSecret(env: Env): string {
-  const hasNoSecret = env.SESSION_SECRET === undefined || env.SESSION_SECRET === '';
-  if (hasNoSecret) {
-    throw new Error('SESSION_SECRET is not set. See .dev.vars.example.');
+  const secret = env.SESSION_SECRET ?? '';
+  if (secret.length < MIN_SESSION_SECRET_LENGTH) {
+    throw new Error(
+      `SESSION_SECRET is not set, or is shorter than ${MIN_SESSION_SECRET_LENGTH} characters. See .dev.vars.example.`,
+    );
   }
-  return env.SESSION_SECRET as string;
+  return secret;
 }

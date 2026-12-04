@@ -14,18 +14,8 @@ import tseslint from 'typescript-eslint';
  *
  * Violations fail `pnpm lint`. Keep the lists below in step with AGENTS.md.
  *
- * The project's own boundaries (AGENTS.md, "Architecture rules") go here too, as
- * `no-restricted-imports` blocks. For example, to keep `app/core` from importing a feature:
- *
- *   {
- *     files: ['app/core/**\/*.ts'],
- *     rules: {
- *       'no-restricted-imports': [
- *         'error',
- *         { patterns: [{ group: ['**\/features/**'], message: 'core imports no feature.' }] },
- *       ],
- *     },
- *   },
+ * The project's own boundaries (AGENTS.md, "Architecture rules") are here too, as
+ * `no-restricted-imports` blocks: see the one for `public/` folders below.
  *
  * A later block replaces a rule's whole setting: a block that sets `no-restricted-syntax` for some
  * files has to repeat READABLE.
@@ -228,6 +218,27 @@ const BOOLEANS_SAY_SO = {
   ],
 };
 
+const NO_PARENT_SEGMENT = '(?!.*\\.\\.)';
+const BROWSER_IMPORT_OUTSIDE_PUBLIC = [
+  '^\\.',
+  `(?!/${NO_PARENT_SEGMENT}.+$)`,
+  `(?!\\./(\\.\\./)*([^./][^/]*/)*public/${NO_PARENT_SEGMENT}.+$)`,
+  '(?!\\./(\\.\\./)*routes\\.ts$)',
+].join('');
+
+const NODE_GLOBALS = ['process', 'Buffer', '__dirname', '__filename', 'require'].map((name) => ({
+  name,
+  message:
+    'The app runs in a Worker and in the browser, not in Node. Only worker.ts reads the platform, from `env`.',
+}));
+const PAGE_GLOBALS = ['window', 'document', 'localStorage', 'sessionStorage', 'navigator'].map(
+  (name) => ({
+    name,
+    message:
+      'This module runs in the Worker, where there is no page. Browser code lives in a `public/` folder.',
+  }),
+);
+
 export default defineConfig([
   {
     ignores: [
@@ -258,18 +269,30 @@ export default defineConfig([
     languageOptions: { globals: globals.serviceworker },
   },
   {
-    // A module in a `public/` folder runs in the browser too (tools/build-browser.js).
+    // A module in a `public/` folder runs in the browser too (tools/browser-bundle.js).
     files: ['app/**/public/**/*.{ts,tsx}'],
     languageOptions: { globals: globals.browser },
   },
   {
-    files: [
-      'worker.ts',
-      'worker.test.ts',
-      'app/**/*.{ts,tsx}',
-      'tools/verification-template/**/*.mjs',
-    ],
-    rules: { 'no-restricted-syntax': ['error', ...READABLE] },
+    // The type checker knows Node's globals and the browser's everywhere (tsconfig.json), so
+    // lint says where they do not exist. Nothing of the app runs in Node but its tests.
+    files: ['worker.ts', 'app/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.ts'],
+    rules: { 'no-restricted-globals': ['error', ...NODE_GLOBALS] },
+  },
+  {
+    // Outside `public/` folders the code runs in the Worker only, where there is no page.
+    files: ['worker.ts', 'app/**/*.{ts,tsx}'],
+    ignores: ['**/*.test.ts', 'app/**/public/**'],
+    rules: { 'no-restricted-globals': ['error', ...NODE_GLOBALS, ...PAGE_GLOBALS] },
+  },
+  {
+    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.{js,mjs,ts}'],
+    rules: {
+      'no-restricted-syntax': ['error', ...READABLE],
+      // The boolean rule needs types, so it holds for TypeScript only (BOOLEANS_SAY_SO below).
+      'id-denylist': ['error', ...BARE_NAMES],
+    },
   },
   // `__testing__` exports exist for tests only. This block replaces the rule's whole setting for
   // the files it matches, so it repeats READABLE.
@@ -298,7 +321,9 @@ export default defineConfig([
         {
           patterns: [
             {
-              regex: '^\\.\\./(?!(.*/)?public/)(?!(\\.\\./)*routes\\.ts$)',
+              // Refused: a relative import that is none of `./...` (its own folder),
+              // `../[...]/public/...` (another public folder) and `../[...]/routes.ts`.
+              regex: BROWSER_IMPORT_OUTSIDE_PUBLIC,
               message:
                 'Browser code imports only from `public/` folders and app/routes.ts: what it imports is served to everyone.',
             },

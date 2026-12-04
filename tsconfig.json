@@ -10,6 +10,8 @@
     "jsx": "react-jsx",
     "jsxImportSource": "remix/component",
     "allowImportingTsExtensions": true,
+    // The build tools are plain JavaScript that Node runs as it is; a test imports one of them.
+    "allowJs": true,
     "types": ["node"],
     "strict": true,
     "noImplicitOverride": true,
@@ -21,5 +23,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["app", "worker.ts", "worker.test.ts", "eslint.config.js", "vitest.config.ts"]
+  "include": ["app", "tools", "worker.ts", "worker.test.ts", "eslint.config.js", "vitest.config.ts"]
 }

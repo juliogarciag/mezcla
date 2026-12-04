@@ -1,6 +1,6 @@
 import type { Handle, RemixNode } from 'remix/component';
 
-/** Where tools/build-browser.ts writes app/ui/public/entry.ts. */
+/** Where the build serves app/ui/public/entry.ts (tools/browser-bundle.test.ts checks it). */
 const ENTRY_SCRIPT_URL = '/assets/app/ui/public/entry.js';
 
 interface DocumentProps {

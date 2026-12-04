@@ -22,7 +22,11 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   return { database, stop: () => miniflare.dispose() };
 }
 
-/** Applies every file in `migrations/`, in order, the way `wrangler d1 migrations apply` does. */
+/**
+ * Applies every file in `migrations/`, in order. It splits a file into statements at each `;`
+ * and drops `--` lines, which is cruder than `wrangler d1 migrations apply`: a migration with a
+ * trigger, or with `;` or `--` inside a string, needs this function taught first.
+ */
 async function runMigrations(database: D1Database): Promise<void> {
   const directory = join(import.meta.dirname, '../migrations');
   for (const file of readdirSync(directory).sort()) {

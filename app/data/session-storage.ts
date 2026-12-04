@@ -10,8 +10,8 @@ export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
  */
 export function createDatabaseSessionStorage(database: D1Database): SessionStorage {
   async function readSession(cookie: string | null): Promise<Session> {
-    const hasNoSessionId = cookie === null || cookie === '';
-    if (hasNoSessionId) {
+    const hasSessionId = cookie !== null && cookie !== '';
+    if (!hasSessionId) {
       return createSession();
     }
     const row = await database

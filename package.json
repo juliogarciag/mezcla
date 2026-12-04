@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "MEZCLA_BUILD=development wrangler dev --port ${PORT:-5200}",
     "build:browser": "node tools/build-browser.js",
-    "release": "wrangler deploy",
+    "release": "MEZCLA_BUILD=production wrangler deploy",
     "db:migrate": "wrangler d1 migrations apply mezcla --local",
     "db:migrate:remote": "wrangler d1 migrations apply mezcla --remote",
     "test": "vitest run",

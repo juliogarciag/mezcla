@@ -12,7 +12,7 @@ This file describes the structure the repository has and is growing into. Correc
   - Size the ticket first. State Small, Medium or Large with a one-line reason, then proceed; nobody has to confirm. A `size:S`, `size:M` or `size:L` label overrides it. When a ticket fits no tier, pick the next one up.
     - Small: docs, config, or a data-only change. 1 independent review. Verified by running the change once.
     - Medium: an ordinary feature built from the pieces that exist: routes, a controller and its pages under `app/actions/`, queries under `app/data/`, a migration, client entries in a `public/` folder. 2 independent reviews.
-    - Large: a change to what every feature stands on: `worker.ts`, the middleware stack in `app/router.ts`, the session storage, the content security policy, `tools/build-browser.js` or the browser entry module, a new binding or external service, or anything that needs an ADR. 3 independent reviews and an ADR.
+    - Large: a change to what every feature stands on: `worker.ts`, the middleware stack in `app/router.ts`, the session storage, the content security policy, `tools/browser-bundle.js` or the browser entry module, a new binding or external service, or anything that needs an ADR. 3 independent reviews and an ADR.
     - A security pass is added to any tier when the change adds a dependency or reads anything from outside the app: storage, the URL, a file, the network.
   - Review rounds are capped: apply must-fix findings and re-review once. If the second round still finds a must-fix, fix it and say so in the PR; there is no third round. Should-fix findings go into one unreviewed follow-up commit or into a ticket.
   - A ticket whose result is only findings reports them in its final message and proposes tickets. It gets no worktree, branch or PR.
@@ -57,12 +57,11 @@ app/data/                       Everything that reads or writes D1 or the sessio
 app/middleware/                 Middleware that loads something onto the request context.
 app/ui/                         Components shared by more than one route area (`document.tsx`).
 app/**/public/                  The only code the browser is served. A `public/` folder sits next to its narrowest
-                                owner (`app/actions/public/`, `app/ui/public/`); a `*.dev.ts` module in one is
-                                built in development only.
-app/ui/public/entry.ts          The browser's entry module, loaded by every page. `entry.dev.ts` is its
-                                development build, with the debug handle.
-app/test-database.ts            The local D1 that tests run on, with every migration applied.
-tools/build-browser.js          Bundles the `public/` folders into `dist/browser/` (gitignored).
+                                owner (`app/actions/public/`, `app/ui/public/`).
+app/ui/public/entry.ts          The browser's entry module, loaded by every page. It sets the debug handle.
+tools/browser-bundle.js         Bundles the `public/` folders. `tools/build-browser.js` runs it for Wrangler,
+                                into `dist/browser/` (gitignored).
+tools/test-database.ts          The local D1 that tests run on, with every migration applied.
 docs/decisions/                 Architecture decision records.
 tools/verification-template/    The maintained starting point for a ticket's verification scripts.
 ```
@@ -71,23 +70,26 @@ tools/verification-template/    The maintained starting point for a ticket's ver
 
 Each rule ends by naming what enforces it.
 
-- The app is `createAppRouter(options)`: everything it takes from the platform (the database, the secrets) comes in through `AppRouterOptions`. Nothing under `app/` reads `env`, `process.env` or `cloudflare:workers`, so a test builds the whole app with a local D1 (reviews check).
-- SQL lives in `app/data/` and `migrations/` only. Controllers and middleware call functions from `app/data/` (reviews check).
-- Session rows are written by `app/data/session-storage.ts` only. What a feature keeps in the session has its own module in `app/data/` that owns its key and checks what it reads (`session-count.ts`); controllers never call `session.get` or `session.set` themselves (reviews check). A visitor who stores nothing gets no cookie and no row (the router test for the home page).
+- The app is `createAppRouter(options)`: everything it takes from the platform (the database, the secrets) comes in through `AppRouterOptions`. Nothing under `app/` reads `env`, `process.env` or `cloudflare:workers`, so a test builds the whole app with a local D1 (lint for `process` and Node's other globals; reviews check the rest).
+- The app's SQL lives in `app/data/` and `migrations/` only. Controllers and middleware call functions from `app/data/`. Tests and verification scripts query the database themselves, to check what the app wrote or to set up a case (reviews check).
+- The app writes session rows in `app/data/session-storage.ts` only. What a feature keeps in the session has its own module in `app/data/` that owns its key and checks what it reads (`session-count.ts`); controllers never call `session.get` or `session.set` themselves (reviews check). A visitor who stores nothing gets no cookie and no row (the router test for the home page).
 - A request that changes something is a POST, so `cop()` in the router refuses it when another site sent it (the router tests for a cross-site POST).
 - Every page is sent with the content security policy in `app/middleware/content-security-policy.ts`: scripts and styles need the request's nonce. `render()` stamps what it generates; a `<script>` or `<style>` written by hand takes `nonce={getCspNonce(context)}`, passed to the component as a prop. No inline event handlers or `style` attributes. Loading anything from another origin (an image, a font, a `fetch` to an API) is a change to that policy (the router test for the policy; the browser refuses the rest, and the verification harness fails on what the browser refuses).
-- The browser is served only modules in a `public/` folder under `app/`, with everything they import. A module in one never imports from `app/data/`, `app/middleware/`, `app/router.ts` or `worker.ts`, and never holds a secret: importing it publishes it. Its relative imports stay in its own folder or go to another `public/` folder or to `app/routes.ts` (lint).
-- A component that runs in the browser is a client entry: `clientEntry('<URL of its module>#<ExportName>', function ExportName(handle) { ... })` in a `public/` folder, where the URL is `/assets/` followed by the module's path with `.js` for its extension (`app/client-entries.test.ts`). Its props cross to the browser as JSON: plain data only. Setup and render also run on the server, so `window`, `document` and `localStorage` are touched only in event handlers and queued tasks (reviews check).
+- The browser is served only modules in a `public/` folder under `app/`, with everything they import, so importing a module from one publishes it. A public module imports packages, its own folder, other `public/` folders and `app/routes.ts`, and nothing else of the app; `app/routes.ts` imports nothing of the app. No public module holds a secret (the build throws when the bundle holds any other module of the app: `tools/browser-bundle.js`; lint flags the import earlier).
+- Code outside `public/` folders runs in the Worker only and never touches `window`, `document` or `localStorage` (lint).
+- A component that runs in the browser is a client entry: `clientEntry('<URL of its module>#<ExportName>', function ExportName(handle) { ... })` in a `public/` folder, where the URL is `/assets/` followed by the module's path with `.js` for its extension, and the component is exported under the name in the id (`tools/browser-bundle.test.ts`, which also checks that every `/assets/` URL written in `app/` is a file the build writes). Its props cross to the browser as JSON: plain data only. Setup and render also run on the server, so `window`, `document` and `localStorage` are touched only in event handlers and queued tasks (reviews check).
 - A component takes props and renders; it never queries, wherever it lives (reviews check).
-- The shared files a feature may touch: `app/routes.ts` (its routes), `app/router.ts` (one `router.map` line), `eslint.config.js` (a new verb), and a new file in `migrations/`. Everything else a feature adds goes in its own files: its controller and the UI only that controller renders under `app/actions/`, its queries under `app/data/`. A component moves to `app/ui/` when a second route area needs it (reviews check).
-- Development builds expose one debug handle, `window.__app`, set by `app/ui/public/entry.dev.ts` once the page has hydrated. It lets a script read the app's state and derive expected values from it instead of hardcoding numbers. Production builds do not have it: `tools/build-browser.js` builds `*.dev.ts` modules only when `MEZCLA_BUILD=development`, which only `pnpm dev` sets (verify with `pnpm wrangler deploy --dry-run --outdir <folder>` and a search of that folder and `dist/browser/` for `__app`). A component adds its state with `recordDebugState(name, readState)` from a queued task. Add to it when a check needs something new, and list the addition here. What it has:
+- The shared files a feature may touch: `app/routes.ts` (its routes), `app/router.ts` (one `router.map` line), `eslint.config.js` (a new verb), `AGENTS.md` (what it adds to the debug handle), and a new file in `migrations/`. Everything else a feature adds goes in its own files: its controller and the UI only that controller renders under `app/actions/`, its queries under `app/data/`. A component moves to `app/ui/` when a second route area needs it (reviews check).
+- Development builds expose one debug handle, `window.__app`, set by `app/ui/public/entry.ts` once the page has hydrated. It lets a script read the app's state and derive expected values from it instead of hardcoding numbers. Production builds do not have it: the code sits under `if (isDevelopmentBuild)`, a constant that is true only in the bundle `pnpm dev` builds (`MEZCLA_BUILD=development`) and that the build removes with its branch everywhere else (`tools/browser-bundle.test.ts`). Development-only browser code goes under that constant, in a module the Worker does not render.
+- A component adds its state to the handle with `recordDebugState({ name, readState, signal: handle.signal })` from a queued task; the state is forgotten when the component is removed. One live component for each name: a component that can be on a page more than once puts what tells its instances apart in the name (`recordDebugState` throws on a name that is taken). Add to the handle when a check needs something new, and list the addition here (reviews check). What it has:
   - `window.__app.readState()` returns one field for each recorded name.
   - `clickCounter`: `{ count }`, the home page's click counter.
-- State the browser cannot see is read from the local D1: `pnpm wrangler d1 execute mezcla --local --command "..."`, or `readDatabase(sql)` in a verification script.
+
+State the browser cannot see is read from the local D1: `pnpm wrangler d1 execute mezcla --local --command "..."`, or `readDatabase(sql)` in a verification script.
 
 **Naming**
 
-A name is read on one line of a diff by someone who cannot jump to where it is declared. The line a name stands on must be enough to know what kind of thing it is and whose it is. Lint enforces the first five.
+A name is read on one line of a diff by someone who cannot jump to where it is declared. The line a name stands on must be enough to know what kind of thing it is and whose it is. Lint enforces the first five, in `app/`, `worker.ts` and `tools/`; the second needs types, so it holds for TypeScript only.
 
 - Every function's name starts with a verb from the `VERBS` list in `eslint.config.js`: `getUser`, `buildQuery`, `isExpired`. A new verb is added there in the PR that needs it. Remix names two kinds of function itself: a component is a noun in PascalCase (`HomePage`), and a controller's actions are keyed by the names of their routes (`home`). `get` reads what is already there, `find` may return nothing, `build` and `make` put something together from arguments, `create` makes something that lives on and keeps state, `is`/`has`/`can`/`should` answer yes or no.
 - A boolean's name says it is one: `isReady`, `hasLoaded`, never `ready` or `loaded`.
@@ -115,8 +117,8 @@ A name is read on one line of a diff by someone who cannot jump to where it is d
 **Tests**
 
 - Tests sit next to the code as `*.test.ts` and run headless.
-- The app is tested through its router: build it with `createAppRouter` on `createTestDatabase()` (a local Miniflare D1 with every migration applied) and call `router.fetch`. Nothing is mocked below the router.
-- Static assets are not served by `router.fetch`, and no test runs a browser: that a component hydrates is verified by driving the real app.
+- The app is tested through its router: build it with `createAppRouter` on `createTestDatabase()` from `tools/test-database.ts` (a local Miniflare D1 with every migration applied) and call `router.fetch`. Nothing is mocked below the router.
+- Static assets are not served by `router.fetch`, and no test runs a browser: that a component hydrates is verified by driving the real app. What the build writes is tested by building it (`tools/browser-bundle.test.ts`).
 - A test file reads top-down: imports, `describe` blocks, then fixtures and helpers under a `// ---- Helpers ----` comment.
 - `*.test.ts` is marked `linguist-generated` in `.gitattributes`, so a PR shows the product code first.
 
@@ -126,6 +128,7 @@ A name is read on one line of a diff by someone who cannot jump to where it is d
 pnpm install
 cp .dev.vars.example .dev.vars   # once: the local session secret
 pnpm db:migrate                  # applies migrations/ to the local D1 under .wrangler/
+pnpm db:migrate:remote           # the same on the production database. Not before it exists: see wrangler.jsonc
 pnpm dev                         # PORT=<n> pnpm dev pins the port (5200 without it)
 pnpm build:browser               # the production browser bundle alone; pnpm dev and pnpm release run it themselves
 pnpm test
@@ -141,7 +144,7 @@ Before opening a PR, `pnpm install && pnpm check` must pass. Layout is Prettier'
 **Worktrees and ports**
 
 - Each ticket's worktree lives under `.worktrees/` (gitignored) and needs its own `pnpm install`, `.dev.vars` and `pnpm db:migrate`: the local D1 is under the worktree's `.wrangler/`, so worktrees do not share data.
-- Nothing hardcodes a port. Pick one per ticket that no other session is likely to use (for example `5200 + ticketNumber`), and use different ports for verification scripts than for the server left running for the human.
+- Nothing hardcodes a port but one default: `pnpm dev` without `PORT` listens on 5200, which is the main checkout's (`.claude/launch.json` starts it there). A worktree always sets `PORT`. Pick one per ticket that no other session is likely to use (for example `5200 + ticketNumber`), and use different ports for verification scripts than for the server left running for the human.
 - Put the exact `PORT=<n> pnpm dev` line in the final message so the human can restart it.
 
 **Decisions**

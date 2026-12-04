@@ -17,7 +17,11 @@ export const ClickCounter = clientEntry(
 
     // A queued task runs in the browser only, once the component is in the page.
     handle.queueTask(() => {
-      recordDebugState('clickCounter', () => ({ count }));
+      recordDebugState({
+        name: 'clickCounter',
+        readState: () => ({ count }),
+        signal: handle.signal,
+      });
     });
 
     function handleClick(): void {

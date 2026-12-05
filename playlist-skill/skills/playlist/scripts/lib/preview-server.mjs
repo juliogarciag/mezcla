@@ -374,6 +374,12 @@ export async function startPreviewServer(options) {
   function stopPage(page) {
     pages.delete(page);
     page.end();
+    // An end waits for its reader. A page that has not read what it was sent may never read:
+    // what is left for it is let go of with its connection, not kept for as long as it holds on.
+    const isUnread = page.writableLength > 0;
+    if (isUnread) {
+      page.destroy();
+    }
   }
 
   async function stop() {

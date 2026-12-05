@@ -1105,7 +1105,7 @@ describe('the preview page’s swap dialog', () => {
     expect(page.getFocusedElement()).toBe(findChild(page.getCards()[0], 'cover'));
   });
 
-  it('does the same when the new list comes before the answer', async () => {
+  it('waits for the answer when the new list comes first, then does the same', async () => {
     const page = await openSwapPage();
     openSwapDialog(page, 3);
     const oldButton = page.getFocusedElement();
@@ -1115,24 +1115,98 @@ describe('the preview page’s swap dialog', () => {
 
     page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 3, mentionPosition: 1 }, 5));
 
+    // The page is drawn; the dialog does not know yet whether this list is its swap's.
     const card = page.getCards()[2];
-    expect(isDialogOpen(page)).toBe(false);
-    expect(page.clips[0]).toMatchObject({ paused: true, isLetGo: true });
     expect(readCard(card).texts[0]).toBe('Lua');
-    expect(findChild(card, 'swap')).not.toBe(oldButton);
-    expect(page.getFocusedElement()).toBe(findChild(card, 'swap'));
+    expect(isDialogOpen(page)).toBe(true);
+    expect(page.getElement('swap-problem').textContent).toBe('');
 
     page.requests[0]?.answer(204);
     await page.waitForScript();
 
     expect(isDialogOpen(page)).toBe(false);
+    expect(page.clips[0]).toMatchObject({ paused: true, isLetGo: true });
     expect(page.getElement('swap-problem').textContent).toBe('');
+    expect(findChild(card, 'swap')).not.toBe(oldButton);
     expect(page.getFocusedElement()).toBe(findChild(card, 'swap'));
     expect(page.requests).toHaveLength(1);
 
     findChild(page.getCards()[0], 'cover')?.focus();
     page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 3, mentionPosition: 1 }, 6));
     expect(page.getFocusedElement()).toBe(findChild(page.getCards()[0], 'cover'));
+  });
+
+  // The order a server answers in: the list that made the swap too late is on the stream before
+  // the refusal.
+  it('says nothing was swapped when the list changed first and the swap was refused, the song still at its place', async () => {
+    const page = await openSwapPage();
+    openSwapDialog(page, 3);
+    sendChoice(getRows(page)[0]);
+    sendConfirm(page);
+
+    // Another page swapped song 1 for the third mention.
+    page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 1, mentionPosition: 3 }, 5));
+    page.requests[0]?.answer(409);
+    await page.waitForScript();
+
+    expect(readSwapDialog(page)).toMatchObject({
+      isOpen: true,
+      slot: { texts: ['Lua', CREDIT] },
+      problem:
+        'The list changed before the swap got there, so nothing was swapped. Look again, then confirm.',
+      confirm: 'Swap These days for Lua',
+    });
+    expect(readCard(page.getCards()[2]).texts[0]).toBe('These days');
+
+    sendConfirm(page);
+
+    expect(page.requests[1]?.body).toStrictEqual({
+      revision: 5,
+      songPosition: 3,
+      mentionPosition: 1,
+    });
+  });
+
+  it('does not pass a refused swap for one that was made when another song took that place first', async () => {
+    const page = await openSwapPage();
+    openSwapDialog(page, 3);
+    const oldButton = page.getFocusedElement();
+    sendChoice(getRows(page)[0]);
+    sendConfirm(page);
+
+    // Another page swapped the same song, for the third mention.
+    page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 3, mentionPosition: 3 }, 5));
+    page.requests[0]?.answer(409);
+    await page.waitForScript();
+
+    // The dialog is still there, for the song that is at that place now, and says so.
+    expect(readSwapDialog(page)).toMatchObject({
+      isOpen: true,
+      slot: { texts: ['Lua', CREDIT] },
+      problem:
+        'The list changed before the swap got there, so nothing was swapped. Look again, then confirm.',
+      confirm: 'Swap Nude for Lua',
+    });
+    expect(readSwapSong(getTile(page, 'swap-out')).texts[0]).toBe('Nude');
+    expect(page.getFocusedElement()).not.toBe(findChild(page.getCards()[2], 'swap'));
+    expect(page.getFocusedElement()).not.toBe(oldButton);
+  });
+
+  it('says the swap did not reach the server when the list changed first and no answer came', async () => {
+    const page = await openSwapPage();
+    openSwapDialog(page, 3);
+    sendChoice(getRows(page)[0]);
+    sendConfirm(page);
+
+    page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 1, mentionPosition: 3 }, 5));
+    page.requests[0]?.refuse();
+    await page.waitForScript();
+
+    expect(readSwapDialog(page)).toMatchObject({
+      isOpen: true,
+      problem:
+        'The swap did not reach this page’s server, so nothing was swapped. Say in the conversation which song to swap.',
+    });
   });
 
   it('stays open and says the list changed when the swap came too late, and sends again on a new confirm', async () => {
@@ -1302,7 +1376,7 @@ describe('the preview page’s swap dialog', () => {
           pressed: 'false',
         },
       ],
-      problem: 'The list changed in the conversation. These are its songs now.',
+      problem: 'The list changed. These are its songs now.',
       confirm: 'Swap These days for Lua',
     });
     for (const row of getRows(page)) {
@@ -1341,7 +1415,7 @@ describe('the preview page’s swap dialog', () => {
         { className: 'mention', pressed: 'false' },
         { className: 'mention', pressed: 'false' },
       ],
-      problem: 'The list changed in the conversation. These are its songs now.',
+      problem: 'The list changed. These are its songs now.',
       confirm: 'Swap',
     });
 
@@ -1392,7 +1466,7 @@ describe('the preview page’s swap dialog', () => {
       isOpen: true,
       slot: { texts: ['Lua', CREDIT] },
       rows: [{ className: 'mention is-chosen', pressed: 'true' }, {}, {}],
-      problem: 'The list changed in the conversation. These are its songs now.',
+      problem: 'The list changed. These are its songs now.',
       confirm: 'Swap These days for Lua',
     });
     expect(getRows(page)[0]).not.toBe(rows[0]);

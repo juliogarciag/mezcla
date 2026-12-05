@@ -1,6 +1,8 @@
 import { createHmac } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer, request as sendHttpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -278,21 +280,9 @@ describe('startPreviewServer', () => {
   it('keeps a page that reads through a list longer than a stream holds at once', async () => {
     const preview = await startServer();
     const page = await openStream(preview.server);
-    const songs = Array.from({ length: 300 }, (_, turn) => ({
-      title: `Song ${turn}`,
-      artist: 'Somebody',
-      match: {
-        id: String(turn),
-        title: `Song ${turn}`,
-        artist: 'Somebody',
-        album: 'An album with a long name, as albums have',
-        previewUrl: CLIP_URL,
-        songUrl: `https://music.apple.com/pe/album/an-album/1?i=${turn}`,
-      },
-    }));
 
     for (const name of ['First', 'Second']) {
-      await sendList(preview, { name, songs });
+      await sendList(preview, { name, songs: LONG_LIST_SONGS });
       const event = await page.readEvent();
       // More than any version of Node lets a stream hold before it says to wait.
       expect(event.data.length).toBeGreaterThan(64 * 1024);
@@ -300,6 +290,37 @@ describe('startPreviewServer', () => {
       expect((await readState(preview))?.pageCount).toBe(1);
     }
     await page.stop();
+  });
+
+  it('cuts off a page that never reads once it falls behind, with what it had not been sent, and keeps the one that reads', async () => {
+    const preview = await startServer();
+    const reader = await openStream(preview.server);
+    const stalled = await openStalledStream(preview.server);
+
+    // Each list is more than a stream holds at once: they fill what the system holds for a page
+    // that reads nothing, and the list after that finds it behind.
+    let sentCount = 0;
+    let pageCount = 2;
+    while (pageCount === 2) {
+      if (sentCount === STALLED_LIST_LIMIT) {
+        throw new Error('The page that never reads was not let go of.');
+      }
+      sentCount += 1;
+      await sendList(preview, { name: `List ${sentCount}`, songs: LONG_LIST_SONGS });
+      expect(await readListEvent(reader)).toMatchObject({ name: `List ${sentCount}` });
+      pageCount = (await readState(preview))?.pageCount ?? 0;
+    }
+    const received = await stalled.readRest();
+
+    expect(pageCount).toBe(1);
+    // It was written every list but the last, which found it behind. What of them had not left
+    // the server was let go of with the connection: reading now does not get it.
+    expect(received.listCount).toBeLessThan(sentCount - 1);
+    expect(received.isClosed).toBe(true);
+    await sendList(preview, { name: 'After', songs: LONG_LIST_SONGS });
+    expect(await readListEvent(reader)).toMatchObject({ name: 'After' });
+    expect((await readState(preview))?.pageCount).toBe(1);
+    await reader.stop();
   });
 
   it('holds 16 pages at most: the oldest is let go when one more opens', async () => {
@@ -1036,12 +1057,18 @@ describe('requestCurrentList', () => {
       name: 'Sunday, slowly',
       trackIds: ['1'],
       songs: [
-        { title: 'Halo <b>', artist: 'Beyoncé', id: '1', replaced: null },
-        { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+        {
+          title: 'Halo <b>',
+          artist: 'Beyoncé',
+          id: '1',
+          asked: 'Asked for: Halo by Beyoncé',
+          replaced: null,
+        },
+        { title: 'Missing', artist: 'Nobody', id: null, asked: null, replaced: null },
       ],
       mentions: [
-        { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', wasInPlaylist: false },
-        { title: 'Hello', artist: 'Adele', id: '8', wasInPlaylist: false },
+        { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', asked: null, wasInPlaylist: false },
+        { title: 'Hello', artist: 'Adele', id: '8', asked: null, wasInPlaylist: false },
       ],
     });
     expect(swapped).toEqual({
@@ -1053,13 +1080,25 @@ describe('requestCurrentList', () => {
           title: 'Hello',
           artist: 'Adele',
           id: '8',
-          replaced: { title: 'Halo <b>', artist: 'Beyoncé', id: '1' },
+          asked: null,
+          replaced: {
+            title: 'Halo <b>',
+            artist: 'Beyoncé',
+            id: '1',
+            asked: 'Asked for: Halo by Beyoncé',
+          },
         },
-        { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+        { title: 'Missing', artist: 'Nobody', id: null, asked: null, replaced: null },
       ],
       mentions: [
-        { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', wasInPlaylist: false },
-        { title: 'Halo <b>', artist: 'Beyoncé', id: '1', wasInPlaylist: true },
+        { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', asked: null, wasInPlaylist: false },
+        {
+          title: 'Halo <b>',
+          artist: 'Beyoncé',
+          id: '1',
+          asked: 'Asked for: Halo by Beyoncé',
+          wasInPlaylist: true,
+        },
       ],
     });
     // Reading it changes nothing and tells no page.
@@ -1273,6 +1312,21 @@ const LIST = {
   ],
 };
 
+// A list longer than any version of Node lets a stream hold before it says to wait.
+const LONG_LIST_SONGS = Array.from({ length: 300 }, (_, turn) => ({
+  title: `Song ${turn}`,
+  artist: 'Somebody',
+  match: {
+    id: String(turn),
+    title: `Song ${turn}`,
+    artist: 'Somebody',
+    album: 'An album with a long name, as albums have',
+    previewUrl: CLIP_URL,
+    songUrl: `https://music.apple.com/pe/album/an-album/1?i=${turn}`,
+  },
+}));
+// More long lists than any system holds for a connection nobody reads: over 50 MB of them.
+const STALLED_LIST_LIMIT = 1000;
 const OTHER_CLIP_URL =
   'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/crazy.m4a';
 // The same playlist with as many honorable mentions as it has songs: what a page can swap in.
@@ -1354,12 +1408,18 @@ const SENT_CURRENT_LIST = {
   name: 'Sunday, slowly',
   trackIds: ['1'],
   songs: [
-    { title: 'Halo <b>', artist: 'Beyoncé', id: '1', replaced: null },
-    { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+    {
+      title: 'Halo <b>',
+      artist: 'Beyoncé',
+      id: '1',
+      asked: 'Asked for: Halo by Beyoncé',
+      replaced: null,
+    },
+    { title: 'Missing', artist: 'Nobody', id: null, asked: null, replaced: null },
   ],
   mentions: [
-    { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', wasInPlaylist: false },
-    { title: 'Hello', artist: 'Adele', id: '8', wasInPlaylist: false },
+    { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', asked: null, wasInPlaylist: false },
+    { title: 'Hello', artist: 'Adele', id: '8', asked: null, wasInPlaylist: false },
   ],
 };
 const SWAPPED_CURRENT_LIST = {
@@ -1371,13 +1431,25 @@ const SWAPPED_CURRENT_LIST = {
       title: 'Hello',
       artist: 'Adele',
       id: '8',
-      replaced: { title: 'Halo <b>', artist: 'Beyoncé', id: '1' },
+      asked: null,
+      replaced: {
+        title: 'Halo <b>',
+        artist: 'Beyoncé',
+        id: '1',
+        asked: 'Asked for: Halo by Beyoncé',
+      },
     },
-    { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+    { title: 'Missing', artist: 'Nobody', id: null, asked: null, replaced: null },
   ],
   mentions: [
-    { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', wasInPlaylist: false },
-    { title: 'Halo <b>', artist: 'Beyoncé', id: '1', wasInPlaylist: true },
+    { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', asked: null, wasInPlaylist: false },
+    {
+      title: 'Halo <b>',
+      artist: 'Beyoncé',
+      id: '1',
+      asked: 'Asked for: Halo by Beyoncé',
+      wasInPlaylist: true,
+    },
   ],
 };
 const EMPTY_STATE = {
@@ -1553,6 +1625,37 @@ async function openStream(
     stop: async () => {
       controller.abort();
       await reader.cancel().catch(() => {});
+    },
+  };
+}
+
+/**
+ * A page's stream that is asked for and then left unread: a page that hangs. `readRest` reads at
+ * last, to the end, and says how many whole lists were there to read and whether it was closed.
+ */
+async function openStalledStream(server: PreviewServer) {
+  const socket = connect({ host: '127.0.0.1', port: server.port });
+  const chunks: Buffer[] = [];
+  socket.on('data', (chunk: Buffer) => chunks.push(chunk));
+  // A connection the server lets go of may end as an error: it is closed all the same.
+  socket.on('error', () => {});
+  // With `Connection: close` a stream the server only ended would close too, once all of it was
+  // read: what tells the two apart is how much there was to read.
+  const host = `localhost:${server.port}`;
+  socket.write(`GET /events HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+  // The server counts the page when it writes its first line.
+  await once(socket, 'data');
+  socket.pause();
+  return {
+    readRest: async () => {
+      const isClosing = once(socket, 'close');
+      socket.resume();
+      await isClosing;
+      const text = Buffer.concat(chunks).toString('utf8');
+      return {
+        listCount: text.match(/event: list\ndata: [^\n]*\n\n/g)?.length ?? 0,
+        isClosed: socket.destroyed,
+      };
     },
   };
 }

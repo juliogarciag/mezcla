@@ -95,6 +95,42 @@ describe('readPreview', () => {
     });
   });
 
+  it('takes out the tag characters and the line and paragraph separators, of a song and of a mention', () => {
+    const hidden = `${TAGS}\u2028\u2029`;
+    const spoiled = {
+      title: `Ha${hidden}lo`,
+      artist: `Bey${hidden}oncé`,
+      match: {
+        id: '1',
+        title: `Ha${hidden}lo`,
+        artist: `Bey${hidden}oncé`,
+        album: `I Am${hidden}Sasha Fierce`,
+      },
+    };
+    const preview = readList({
+      name: `Sun${hidden}day`,
+      songs: [spoiled, { title: `Halo${TAGS}`, artist: 'Beyoncé\u2028', match: null }],
+      mentions: [
+        { ...spoiled, match: { ...spoiled.match, id: '2' } },
+        { title: `\u2029Halo${TAGS}`, artist: 'Beyoncé', match: { ...spoiled.match, id: '3' } },
+      ],
+    });
+
+    const cleaned = {
+      title: 'Ha    lo',
+      artist: 'Bey    oncé',
+      match: { title: 'Ha    lo', artist: 'Bey    oncé', album: 'I Am    Sasha Fierce' },
+    };
+    expect(preview.name).toBe('Sun    day');
+    expect(preview.songs[0]).toMatchObject(cleaned);
+    expect(preview.songs[1]).toMatchObject({ title: 'Halo', artist: 'Beyoncé' });
+    expect(preview.mentions[0]).toMatchObject(cleaned);
+    expect(preview.mentions[1]).toMatchObject({ title: 'Halo', artist: 'Beyoncé' });
+    expect(JSON.stringify(preview)).not.toMatch(/[\u2028\u2029\u{E0000}-\u{E007F}]/u);
+    const pageList = buildPageList(buildArrangement(preview), 1);
+    expect(JSON.stringify(pageList)).not.toMatch(/[\u2028\u2029\u{E0000}-\u{E007F}]/u);
+  });
+
   it('says what is wrong with anything else', () => {
     const song = { title: 'Halo', artist: 'Beyoncé', match: null };
     expect(() => readPreview('nope')).toThrow('not valid JSON');
@@ -782,14 +818,32 @@ describe('buildCurrentList', () => {
       name: 'Sunday, slowly',
       trackIds: ['1440818839'],
       songs: [
-        { title: 'Halo', artist: 'Beyoncé', id: '1440818839', replaced: null },
-        { title: 'Hyperballad', artist: 'Björk', id: null, replaced: null },
-        { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+        {
+          title: 'Halo',
+          artist: 'Beyoncé',
+          id: '1440818839',
+          asked: 'Asked for: Halo by Beyonce',
+          replaced: null,
+        },
+        {
+          title: 'Hyperballad',
+          artist: 'Björk',
+          id: null,
+          asked: 'Asked for: Hyperballad by Bjork',
+          replaced: null,
+        },
+        { title: 'Missing', artist: 'Nobody', id: null, asked: null, replaced: null },
       ],
       mentions: [
-        { title: 'Jóga', artist: 'Björk', id: '201', wasInPlaylist: false },
-        { title: 'Crazy in Love', artist: 'Beyoncé', id: '202', wasInPlaylist: false },
-        { title: 'Teardrop', artist: 'Massive Attack', id: '203', wasInPlaylist: false },
+        { title: 'Jóga', artist: 'Björk', id: '201', asked: null, wasInPlaylist: false },
+        { title: 'Crazy in Love', artist: 'Beyoncé', id: '202', asked: null, wasInPlaylist: false },
+        {
+          title: 'Teardrop',
+          artist: 'Massive Attack',
+          id: '203',
+          asked: 'Asked for: Tear Drop by Massive Attack',
+          wasInPlaylist: false,
+        },
       ],
     });
     expect(buildCurrentList(buildSentArrangement(PREVIEW), 5)).toMatchObject({
@@ -811,15 +865,39 @@ describe('buildCurrentList', () => {
           title: 'Crazy in Love',
           artist: 'Beyoncé',
           id: '202',
-          replaced: { title: 'Halo', artist: 'Beyoncé', id: '1440818839' },
+          asked: null,
+          replaced: {
+            title: 'Halo',
+            artist: 'Beyoncé',
+            id: '1440818839',
+            asked: 'Asked for: Halo by Beyonce',
+          },
         },
-        { title: 'Hyperballad', artist: 'Björk', id: null, replaced: null },
-        { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+        {
+          title: 'Hyperballad',
+          artist: 'Björk',
+          id: null,
+          asked: 'Asked for: Hyperballad by Bjork',
+          replaced: null,
+        },
+        { title: 'Missing', artist: 'Nobody', id: null, asked: null, replaced: null },
       ],
       mentions: [
-        { title: 'Jóga', artist: 'Björk', id: '201', wasInPlaylist: false },
-        { title: 'Halo', artist: 'Beyoncé', id: '1440818839', wasInPlaylist: true },
-        { title: 'Teardrop', artist: 'Massive Attack', id: '203', wasInPlaylist: false },
+        { title: 'Jóga', artist: 'Björk', id: '201', asked: null, wasInPlaylist: false },
+        {
+          title: 'Halo',
+          artist: 'Beyoncé',
+          id: '1440818839',
+          asked: 'Asked for: Halo by Beyonce',
+          wasInPlaylist: true,
+        },
+        {
+          title: 'Teardrop',
+          artist: 'Massive Attack',
+          id: '203',
+          asked: 'Asked for: Tear Drop by Massive Attack',
+          wasInPlaylist: false,
+        },
       ],
     });
   });
@@ -834,13 +912,88 @@ describe('buildCurrentList', () => {
       title: 'Jóga',
       artist: 'Björk',
       id: '201',
-      replaced: { title: 'Missing', artist: 'Nobody', id: null },
+      asked: null,
+      replaced: { title: 'Missing', artist: 'Nobody', id: null, asked: null },
     });
     expect(list.mentions).toEqual([
-      { title: 'Missing', artist: 'Nobody', id: null, wasInPlaylist: true },
-      { title: 'Halo', artist: 'Beyoncé', id: '1440818839', wasInPlaylist: true },
-      { title: 'Teardrop', artist: 'Massive Attack', id: '203', wasInPlaylist: false },
+      { title: 'Missing', artist: 'Nobody', id: null, asked: null, wasInPlaylist: true },
+      {
+        title: 'Halo',
+        artist: 'Beyoncé',
+        id: '1440818839',
+        asked: 'Asked for: Halo by Beyonce',
+        wasInPlaylist: true,
+      },
+      {
+        title: 'Teardrop',
+        artist: 'Massive Attack',
+        id: '203',
+        asked: 'Asked for: Tear Drop by Massive Attack',
+        wasInPlaylist: false,
+      },
     ]);
+  });
+
+  it('says what was asked for of a song, a mention and a replaced song spelled another way, and of no other', () => {
+    const live = { ...HALO, id: '301', title: 'Halo (Live)' };
+    const cover = { ...HALO, id: '302', artist: 'Cover Band' };
+    const arrangement = buildSentArrangement({
+      name: 'List',
+      songs: [
+        { title: 'Halo', artist: 'Beyoncé', match: live },
+        { title: 'halo', artist: 'ＢＥＹＯＮＣÉ', match: HALO },
+      ],
+      mentions: [
+        { title: 'Halo', artist: 'Beyoncé', match: cover },
+        { title: 'ＪÓＧＡ', artist: 'björk', match: JOGA },
+      ],
+    });
+    const asked = 'Asked for: Halo by Beyoncé';
+
+    expect(buildCurrentList(arrangement, 1)).toMatchObject({
+      songs: [
+        { title: 'Halo (Live)', id: '301', asked, replaced: null },
+        { title: 'Halo', id: '1440818839', asked: null, replaced: null },
+      ],
+      mentions: [
+        { artist: 'Cover Band', id: '302', asked },
+        { title: 'Jóga', id: '201', asked: null },
+      ],
+    });
+
+    const swapped = makeSwap(makeSwap(arrangement, 1, 2), 2, 1);
+
+    expect(buildCurrentList(swapped, 3)).toEqual({
+      revision: 3,
+      name: 'List',
+      trackIds: ['201', '302'],
+      songs: [
+        {
+          title: 'Jóga',
+          artist: 'Björk',
+          id: '201',
+          asked: null,
+          replaced: { title: 'Halo (Live)', artist: 'Beyoncé', id: '301', asked },
+        },
+        {
+          title: 'Halo',
+          artist: 'Cover Band',
+          id: '302',
+          asked,
+          replaced: { title: 'Halo', artist: 'Beyoncé', id: '1440818839', asked: null },
+        },
+      ],
+      mentions: [
+        { title: 'Halo', artist: 'Beyoncé', id: '1440818839', asked: null, wasInPlaylist: true },
+        {
+          title: 'Halo (Live)',
+          artist: 'Beyoncé',
+          id: '301',
+          asked,
+          wasInPlaylist: true,
+        },
+      ],
+    });
   });
 
   it('lists a list swapped back as the one that was sent', () => {
@@ -868,6 +1021,9 @@ describe('countClips', () => {
 });
 
 // ---- Helpers ----
+
+// Two tag characters: text no page shows and a model reads.
+const TAGS = String.fromCodePoint(0xe0049, 0xe0047);
 
 const HALO = {
   id: '1440818839',

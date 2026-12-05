@@ -32,7 +32,7 @@ const PAUSE_SIGN = '❚❚';
 const TICKET_HEADER = 'X-Mezcla-Preview-Ticket';
 const EMPTY_SLOT_NOTE = 'Choose an honorable mention below.';
 const NO_CHOICE_NOTE = 'Choose a mention first.';
-const CHANGED_LIST_NOTE = 'The list changed in the conversation. These are its songs now.';
+const CHANGED_LIST_NOTE = 'The list changed. These are its songs now.';
 const STALE_SWAP_NOTE =
   'The list changed before the swap got there, so nothing was swapped. Look again, then confirm.';
 const LOST_SWAP_NOTE =
@@ -601,7 +601,7 @@ function handleConfirmPress() {
 // Sends the page's one message: which place of the playlist takes which mention, in the list
 // the dialog shows. Three numbers: every song is the server's own, by its position.
 async function sendSwap(mentionIndex) {
-  const sending = { index: swap.index };
+  const sending = { index: swap.index, hasNewList: false };
   swap.sending = sending;
   swap.returnIndex = swap.index;
   const status = await requestSwap({
@@ -627,7 +627,13 @@ async function sendSwap(mentionIndex) {
     return;
   }
   swap.returnIndex = null;
-  showSwapProblem(status === 409 ? STALE_SWAP_NOTE : LOST_SWAP_NOTE);
+  const note = status === 409 ? STALE_SWAP_NOTE : LOST_SWAP_NOTE;
+  // The list that came while the swap was on its way was kept from the dialog until now.
+  if (sending.hasNewList) {
+    showNewList(shownList, note);
+    return;
+  }
+  showSwapProblem(note);
 }
 
 // The status the server answered a swap with, or 0 when nothing answered.
@@ -661,28 +667,51 @@ function giveSwapFocus() {
   }
 }
 
-// Keeps an open dialog true to a new list. When the song it replaces is no longer at its place,
-// or there is nothing left to swap in, it closes; otherwise it is drawn again from the new list,
-// with the mention that was chosen when that one is still there, and says that the list changed.
+// Keeps an open dialog true to a new list. While a swap is on its way the dialog waits: the list
+// may be that swap's own, and only the answer says whether it was made. Otherwise, when the song
+// it replaces is no longer at its place, or there is nothing left to swap in, it closes; and when
+// that song is still there it is drawn again from the new list and says that the list changed.
 function keepSwapDialog(list) {
   const isSameList = list.revision === swap.revision && ticket === swap.ticket;
   const isKept = !dialogElement.open || isSameList;
   if (isKept) {
     return;
   }
+  if (swap.sending !== null) {
+    swap.sending.hasNewList = true;
+    return;
+  }
   const song = list.songs[swap.index];
-  const hasSong = song !== undefined && song.key === swap.songKey && list.mentions.length > 0;
+  const hasSong = song !== undefined && song.key === swap.songKey;
   if (!hasSong) {
     stopSwapDialog();
     return;
   }
+  showNewList(list, CHANGED_LIST_NOTE);
+}
+
+// Draws the open dialog again from a new list, for the song that is at its place now, with the
+// mention that was chosen when that one is still there, and says why. With no song at that place
+// or nothing to swap in, it closes.
+function showNewList(list, note) {
+  const song = list.songs[swap.index];
+  const canSwap = song !== undefined && list.mentions.length > 0;
+  if (!canSwap) {
+    stopSwapDialog();
+    return;
+  }
+  swap.songKey = song.key;
   const isChoiceKept = list.mentions.some((mention) => mention.key === swap.chosenKey);
   if (!isChoiceKept) {
     swap.chosenKey = null;
   }
-  swap.sending = null;
   writeSwapDialog(list);
-  showSwapProblem(CHANGED_LIST_NOTE);
+  showSwapProblem(note);
+  // Drawing the songs anew took the keyboard off the one it was on: it stays in the dialog.
+  const isFocusKept = dialogElement.contains(document.activeElement);
+  if (!isFocusKept) {
+    swapTitleElement.focus();
+  }
 }
 
 function stopSwapDialog() {

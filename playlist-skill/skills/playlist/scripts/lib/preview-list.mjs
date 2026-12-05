@@ -18,9 +18,11 @@ const ASKED_TEXT_MAX_LENGTH = 200;
 const CATALOG_TEXT_MAX_LENGTH = 300;
 // A catalog id is digits; a library one has letters and dots. Anything else is not an id.
 const ID_PATTERN = /^[A-Za-z0-9.]{1,64}$/;
-// What is not text to read: control characters, and the marks that turn the direction of what
-// follows them, which can make a title read as another one.
-const UNREADABLE_CHARACTER = /[\p{Cc}\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
+// What is not text to read: control characters, line and paragraph separators, the marks that
+// turn the direction of what follows them, which can make a title read as another one, and the
+// tag characters, which no page shows and a model reads.
+const UNREADABLE_CHARACTER =
+  /[\p{Cc}\u061C\u200B\u200E\u200F\u2028-\u202E\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
 const INPUT_SHAPE = '{ "name", "songs", "mentions" }, each song as search.mjs printed it';
 const REPLACED_NOTE_START = 'Replaced';
 const FORMER_SONG_NOTE = 'Was in the playlist';
@@ -73,8 +75,13 @@ const FORMER_SONG_NOTE = 'Was in the playlist';
  * @property {PageSong[]} songs
  * @property {PageSong[]} mentions
  *
- * @typedef {{ title: string, artist: string, id: string | null }} ListedSong A song as the
- *   catalog spells it, or as it was asked for when the catalog has none.
+ * @typedef {object} ListedSong A song as the catalog spells it, or as it was asked for when the
+ *   catalog has none.
+ * @property {string} title
+ * @property {string} artist
+ * @property {string | null} id
+ * @property {string | null} asked What was asked for, when the match is spelled another way:
+ *   what the page says under it, so a match that may be another song is seen where it is read.
  *
  * @typedef {object} CurrentList What `preview.mjs --state` prints: the list as the page shows it.
  * @property {number} revision
@@ -288,9 +295,14 @@ function findReplacedNote(preview, place) {
 function buildListedSong(song) {
   const match = song.match;
   if (match === null) {
-    return { title: song.title, artist: song.artist, id: null };
+    return { title: song.title, artist: song.artist, id: null, asked: null };
   }
-  return { title: match.title, artist: match.artist, id: match.id };
+  return {
+    title: match.title,
+    artist: match.artist,
+    id: match.id,
+    asked: findAskedNote(song, match),
+  };
 }
 
 /**

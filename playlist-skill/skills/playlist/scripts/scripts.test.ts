@@ -276,17 +276,24 @@ describe('preview.mjs', () => {
       name: 'Sunday, slowly',
       trackIds: ['1', '7'],
       songs: [
-        { title: 'Halo <b>', artist: 'Beyoncé', id: '1', replaced: null },
+        {
+          title: 'Halo <b>',
+          artist: 'Beyoncé',
+          id: '1',
+          asked: 'Asked for: Halo by Beyoncé',
+          replaced: null,
+        },
         {
           title: 'Crazy in Love',
           artist: 'Beyoncé',
           id: '7',
-          replaced: { title: 'Missing', artist: 'Nobody', id: null },
+          asked: null,
+          replaced: { title: 'Missing', artist: 'Nobody', id: null, asked: null },
         },
       ],
       mentions: [
-        { title: 'Missing', artist: 'Nobody', id: null, wasInPlaylist: true },
-        { title: 'Sweet Dreams', artist: 'Beyoncé', id: '8', wasInPlaylist: false },
+        { title: 'Missing', artist: 'Nobody', id: null, asked: null, wasInPlaylist: true },
+        { title: 'Sweet Dreams', artist: 'Beyoncé', id: '8', asked: null, wasInPlaylist: false },
       ],
     });
     // In words, with no stack, and the swap is not undone.
@@ -443,12 +450,18 @@ const CURRENT_LIST = {
   name: 'Sunday, slowly',
   trackIds: ['1'],
   songs: [
-    { title: 'Halo <b>', artist: 'Beyoncé', id: '1', replaced: null },
-    { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+    {
+      title: 'Halo <b>',
+      artist: 'Beyoncé',
+      id: '1',
+      asked: 'Asked for: Halo by Beyoncé',
+      replaced: null,
+    },
+    { title: 'Missing', artist: 'Nobody', id: null, asked: null, replaced: null },
   ],
   mentions: [
-    { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', wasInPlaylist: false },
-    { title: 'Sweet Dreams', artist: 'Beyoncé', id: '8', wasInPlaylist: false },
+    { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', asked: null, wasInPlaylist: false },
+    { title: 'Sweet Dreams', artist: 'Beyoncé', id: '8', asked: null, wasInPlaylist: false },
   ],
 };
 

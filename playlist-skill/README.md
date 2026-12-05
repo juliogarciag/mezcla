@@ -43,8 +43,8 @@ Ask Claude Code for a playlist ("make me a playlist for a slow Sunday"), or type
 | Script | What it does |
 | --- | --- |
 | `connect.mjs` | The one-time sign-in. `--port <n>` (8791), `--no-open`. |
-| `check.mjs` | Whether the key and the sign-in work. `--create-folder` also creates the `mezcla` folder. |
-| `search.mjs` | Songs as JSON in, catalog matches as JSON out. |
-| `save.mjs` | A name and catalog ids as JSON in, a playlist in the `mezcla` folder. |
+| `check.mjs` | Whether Apple accepts the key and the sign-in. It only reads. |
+| `search.mjs` | Songs as JSON on standard input, catalog matches as JSON out. `--alternatives` lists other results for every song. |
+| `save.mjs` | A name and catalog ids as JSON on standard input, a playlist in the `mezcla` folder. |
 
 `MEZCLA_CONFIG_DIR` moves `~/.config/mezcla` somewhere else.

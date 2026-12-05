@@ -1,9 +1,4 @@
-import {
-  AppleMusicError,
-  fetchAppleMusic,
-  readFirstId,
-  requestAppleMusic,
-} from './apple-music-api.mjs';
+import { AppleMusicError, readFirstId, requestAppleMusic } from './apple-music-api.mjs';
 
 /**
  * Saving a playlist to the user's library, inside one folder so what the skill made stays
@@ -11,7 +6,7 @@ import {
  */
 
 /** The library folder playlists are saved in. Apple shows it as it is written here. */
-export const FOLDER_NAME = 'mezcla';
+const FOLDER_NAME = 'mezcla';
 // A library with more folders than these pages hold is not searched further for ours.
 const FOLDER_PAGE_LIMIT = 20;
 const NAME_MAX_LENGTH = 100;
@@ -66,6 +61,22 @@ export function readPlaylist(text) {
 }
 
 /**
+ * Saves the playlist and reports what was sent and where, as `save.mjs` prints it. `trackCount`
+ * is how many ids were sent: Apple leaves out, without a word, an id its catalog no longer has.
+ * @param {import('./apple-music-api.mjs').AppleMusicSession} session
+ * @param {PlaylistToSave} playlist
+ */
+export async function buildSaveReport(session, playlist) {
+  const saved = await savePlaylist(session, playlist);
+  return {
+    name: playlist.name,
+    trackCount: playlist.trackIds.length,
+    folder: FOLDER_NAME,
+    ...saved,
+  };
+}
+
+/**
  * Creates the playlist in the user's library, in the folder named FOLDER_NAME, which it creates
  * when the library has none.
  * @param {import('./apple-music-api.mjs').AppleMusicSession} session
@@ -92,23 +103,12 @@ export async function savePlaylist(session, playlist) {
  * @param {import('./apple-music-api.mjs').AppleMusicSession} session
  * @returns {Promise<string | null>}
  */
-async function findFolderId(session) {
+export async function findFolderId(session) {
   /** @type {string | null} */
   let path = '/v1/me/library/playlist-folders';
   for (let page = 0; page < FOLDER_PAGE_LIMIT && path !== null; page += 1) {
-    const response = await fetchLibraryPage(session, path);
-    // A library with no folders at all.
-    const isEmptyLibrary = response.status === 404 && page === 0;
-    if (isEmptyLibrary) {
-      return null;
-    }
-    if (!response.ok) {
-      throw new AppleMusicError(
-        'unavailable',
-        `Apple Music did not list your playlist folders (status ${response.status}).`,
-      );
-    }
-    const body = await response.json();
+    // A library with no folders at all may answer 404 where another answers an empty list.
+    const body = await requestAppleMusic(session, path, { isMissingAllowed: true });
     const folders = Array.isArray(body?.data) ? body.data : [];
     const folder = folders.find(isOwnFolder);
     if (folder !== undefined) {
@@ -120,27 +120,6 @@ async function findFolderId(session) {
     path = hasNextPage ? next : null;
   }
   return null;
-}
-
-/**
- * @param {import('./apple-music-api.mjs').AppleMusicSession} session
- * @param {string} path
- */
-async function fetchLibraryPage(session, path) {
-  let response;
-  try {
-    response = await fetchAppleMusic(session, path);
-  } catch {
-    throw new AppleMusicError('unavailable', 'Apple Music could not be reached.');
-  }
-  const isRefused = response.status === 401 || response.status === 403;
-  if (isRefused) {
-    throw new AppleMusicError(
-      'session_ended',
-      'Apple Music no longer accepts the stored sign-in. Run connect.mjs to sign in again.',
-    );
-  }
-  return response;
 }
 
 /** @param {any} folder */

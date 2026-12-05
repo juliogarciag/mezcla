@@ -1,14 +1,13 @@
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import {
+  __testing__,
   ConfigError,
   getConfigDirectory,
-  getConfigPath,
-  getPrivateKeyPath,
   readConfig,
   readPrivateKey,
   writeSetupFiles,
@@ -18,6 +17,7 @@ describe('getConfigDirectory', () => {
   it('is outside any repository, and MEZCLA_CONFIG_DIR moves it', () => {
     expect(getConfigDirectory({})).toMatch(/\/\.config\/mezcla$/);
     expect(getConfigDirectory({ MEZCLA_CONFIG_DIR: '/somewhere/else' })).toBe('/somewhere/else');
+    expect(getConfigDirectory({ MEZCLA_CONFIG_DIR: '' })).toMatch(/\/\.config\/mezcla$/);
   });
 });
 
@@ -83,13 +83,39 @@ describe('readConfig', () => {
     });
   });
 
-  it('says the app is not set up when there is no config', async () => {
+  it('starts a key path that starts nowhere at the config folder, and ~ at home', async () => {
+    const relative = await makeConfigDirectory(
+      '{ "teamId": "TEAM123456", "keyId": "KEY1234567", "privateKeyPath": "keys/AuthKey.p8" }',
+    );
+    const home = await makeConfigDirectory(
+      '{ "teamId": "TEAM123456", "keyId": "KEY1234567", "privateKeyPath": "~/AuthKey.p8" }',
+    );
+
+    expect((await readConfig(relative)).privateKeyPath).toBe(join(relative, 'keys/AuthKey.p8'));
+    expect((await readConfig(home)).privateKeyPath).toBe(join(homedir(), 'AuthKey.p8'));
+  });
+
+  it('says the app is not set up only when there is no config', async () => {
     const configDirectory = await makeDirectory();
+    const missing = await readFailure(readConfig(configDirectory));
+    expect(missing.kind).toBe('missing');
+    expect(missing.message).toContain(getConfigPath(configDirectory));
 
-    const failure = await readFailure(readConfig(configDirectory));
+    // A folder where the file should be: there, and not a config.
+    await mkdir(getConfigPath(configDirectory));
+    const unreadable = await readFailure(readConfig(configDirectory));
+    expect(unreadable.kind).toBe('malformed');
+    expect(unreadable.message).toContain('could not be opened');
+  });
 
-    expect(failure.kind).toBe('missing');
-    expect(failure.message).toContain(getConfigPath(configDirectory));
+  it('refuses a list, and reads past a byte-order mark', async () => {
+    const list = await makeConfigDirectory('[]');
+    expect((await readFailure(readConfig(list))).message).toContain('it is not a JSON object');
+
+    const marked = await makeConfigDirectory(
+      '\uFEFF{ "teamId": "TEAM123456", "keyId": "KEY1234567" }',
+    );
+    expect((await readConfig(marked)).teamId).toBe('TEAM123456');
   });
 
   it('says the template is not filled in yet', async () => {
@@ -153,6 +179,8 @@ describe('readPrivateKey', () => {
 });
 
 // ---- Helpers ----
+
+const { getConfigPath, getPrivateKeyPath } = __testing__;
 
 function makeDirectory(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'mezcla-config-'));

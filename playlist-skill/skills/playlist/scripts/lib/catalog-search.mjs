@@ -1,9 +1,10 @@
-import { AppleMusicError, requestAppleMusic } from './apple-music-api.mjs';
+import { AppleMusicError, fetchStorefront, requestAppleMusic } from './apple-music-api.mjs';
 
 /**
  * Looks songs up in Apple's catalog. Claude picks songs by title and artist; the catalog knows
- * them by id, in the spelling and the versions Apple has. Each song comes back with the best
- * match and a few others, so the conversation can settle a live take or a wrong artist.
+ * them by id, in the spelling and the versions Apple has. Each song comes back with the result
+ * that fits best and two flags, whether its title and its artist are the ones asked for, so a
+ * cover, a tribute band or another song of the same artist is seen and not saved by mistake.
  */
 
 const SEARCH_RESULT_LIMIT = 5;
@@ -11,6 +12,9 @@ const SEARCH_CONCURRENCY = 5;
 const SONG_LIMIT = 100;
 const TEXT_MAX_LENGTH = 200;
 const ALTERNATIVE_LIMIT = 3;
+// What joins the artists of a song in a credit: "Queen & David Bowie", "A feat. B", "A, B and C".
+const ARTIST_SEPARATOR =
+  /\s*(?:[,&+/]|\bfeat(?:uring)?\.?|\bft\.?|\bwith\b|\band\b|\bx\b|\by\b)\s*/iu;
 
 /**
  * @typedef {{ title: string, artist: string }} Song
@@ -24,10 +28,13 @@ const ALTERNATIVE_LIMIT = 3;
  * @property {string} title As asked for.
  * @property {string} artist As asked for.
  * @property {CatalogSong | null} match
+ * @property {boolean} isTitleMatch
+ *   Whether the match's title is, or holds, the one asked for. False means another song.
  * @property {boolean} isArtistMatch
- *   Whether the match's artist is the one asked for. False is worth a look: a cover, or another
- *   song of the same name.
- * @property {CatalogSong[]} alternatives Other results of the same search.
+ *   Whether one of the match's artists is one of those asked for. False is worth a look: a cover,
+ *   or a spelling the comparison does not see through.
+ * @property {CatalogSong[]} [alternatives]
+ *   Other results of the same search: given when a flag is false, or when asked for.
  * @property {string} [problem] Why this song could not be looked up, when it was not a miss.
  */
 
@@ -50,22 +57,46 @@ export function readSongs(text) {
   return songs.map((song, index) => {
     const isSong = isShortText(song?.title) && isShortText(song?.artist);
     if (!isSong) {
-      throw new Error(`Song ${index + 1} needs a "title" and an "artist", both text.`);
+      throw new Error(
+        `Song ${index + 1} needs a "title" and an "artist": text of 1 to ${TEXT_MAX_LENGTH} characters.`,
+      );
     }
     return { title: song.title.trim(), artist: song.artist.trim() };
   });
 }
 
 /**
+ * Searches the songs in the storefront of the signed-in user and reports the results, as
+ * `search.mjs` prints them.
+ * @param {import('./apple-music-api.mjs').AppleMusicSession} session
+ * @param {Song[]} songs
+ * @param {{ hasAlternatives: boolean }} options Whether every result lists its alternatives.
+ */
+export async function buildSearchReport(session, songs, options) {
+  const storefront = await fetchStorefront(session);
+  const results = await searchSongs(session, storefront, songs);
+  return {
+    storefront,
+    songCount: results.length,
+    matchedCount: results.filter((result) => result.match !== null).length,
+    results: results.map((result) => {
+      const isDoubtful = !result.isTitleMatch || !result.isArtistMatch;
+      const shouldList = options.hasAlternatives || isDoubtful;
+      const { alternatives, ...summary } = result;
+      return shouldList ? { ...summary, alternatives } : summary;
+    }),
+  };
+}
+
+/**
  * Each song with what the catalog of the storefront has for it, a few at a time, in the same
- * order. Throws only when Apple refuses the sign-in: a song that fails alone says so itself.
+ * order. Throws when Apple refuses the key or the sign-in: a song that fails alone says so itself.
  * @param {import('./apple-music-api.mjs').AppleMusicSession} session
  * @param {string} storefront
  * @param {Song[]} songs
- * @returns {Promise<SearchResult[]>}
+ * @returns {Promise<(SearchResult & { alternatives: CatalogSong[] })[]>}
  */
 export async function searchSongs(session, storefront, songs) {
-  /** @type {SearchResult[]} */
   const results = [];
   for (let start = 0; start < songs.length; start += SEARCH_CONCURRENCY) {
     const batch = songs.slice(start, start + SEARCH_CONCURRENCY);
@@ -80,7 +111,7 @@ export async function searchSongs(session, storefront, songs) {
  * @param {import('./apple-music-api.mjs').AppleMusicSession} session
  * @param {string} storefront
  * @param {Song} song
- * @returns {Promise<SearchResult>}
+ * @returns {Promise<SearchResult & { alternatives: CatalogSong[] }>}
  */
 async function searchSong(session, storefront, song) {
   const query = new URLSearchParams({
@@ -95,23 +126,100 @@ async function searchSong(session, storefront, song) {
       `/v1/catalog/${encodeURIComponent(storefront)}/search?${query}`,
     );
   } catch (error) {
-    const isSessionEnded = error instanceof AppleMusicError && error.kind === 'session_ended';
-    if (isSessionEnded) {
+    const isOwnProblem = error instanceof AppleMusicError && error.kind === 'unavailable';
+    if (!isOwnProblem) {
       throw error;
     }
-    const problem = error instanceof Error ? error.message : 'The search failed.';
-    return { ...song, match: null, isArtistMatch: false, alternatives: [], problem };
+    const miss = { match: null, isTitleMatch: false, isArtistMatch: false, alternatives: [] };
+    return { ...song, ...miss, problem: error.message };
   }
   const found = readCatalogSongs(body);
-  // The catalog's first result is its best guess, unless a later one is by the artist asked for.
-  const byArtist = found.find((catalogSong) => isSameArtist(catalogSong.artist, song.artist));
-  const match = byArtist ?? found[0] ?? null;
+  const match = findBestMatch(found, song);
   return {
     ...song,
     match,
-    isArtistMatch: byArtist !== undefined,
+    isTitleMatch: match !== null && measureTitleFit(match.title, song.title) > 0,
+    isArtistMatch: match !== null && isSameArtist(match.artist, song.artist),
     alternatives: found.filter((catalogSong) => catalogSong !== match).slice(0, ALTERNATIVE_LIMIT),
   };
+}
+
+/**
+ * The result that fits what was asked for best: the right artist counts most, then the title,
+ * and among equals the catalog's own order, which puts the best-known recording first.
+ * @param {CatalogSong[]} found
+ * @param {Song} song
+ * @returns {CatalogSong | null}
+ */
+function findBestMatch(found, song) {
+  let best = null;
+  let bestFit = -1;
+  for (const catalogSong of found) {
+    const artistFit = isSameArtist(catalogSong.artist, song.artist) ? 3 : 0;
+    const fit = artistFit + measureTitleFit(catalogSong.title, song.title);
+    if (fit > bestFit) {
+      best = catalogSong;
+      bestFit = fit;
+    }
+  }
+  return best;
+}
+
+/**
+ * How well a catalog title fits the one asked for: 2 when they are the same, 1 when one holds
+ * the other as whole words ("Halo" in "Halo (Live)"), 0 when it is another song.
+ * @param {string} found
+ * @param {string} asked
+ */
+function measureTitleFit(found, asked) {
+  const foundWords = buildPlainWords(found);
+  const askedWords = buildPlainWords(asked);
+  if (foundWords === askedWords) {
+    return 2;
+  }
+  const hasWords = foundWords !== '' && askedWords !== '';
+  const isHeld =
+    ` ${foundWords} `.includes(` ${askedWords} `) || ` ${askedWords} `.includes(` ${foundWords} `);
+  const isPartOfOther = hasWords && isHeld;
+  return isPartOfOther ? 1 : 0;
+}
+
+/**
+ * Whether two credits share an artist: "Queen" and "Queen & David Bowie" do, "Simon and
+ * Garfunkel" and "Simon & Garfunkel" do, "Queen" and "Queens of the Stone Age" do not, and
+ * neither do "The Beatles" and "The Beatles Tribute Band".
+ * @param {string} found
+ * @param {string} asked
+ */
+function isSameArtist(found, asked) {
+  const foundNames = buildArtistNames(found);
+  return buildArtistNames(asked).some((name) => foundNames.includes(name));
+}
+
+/**
+ * The names in a credit, each made plain, with the whole credit as one more name.
+ * @param {string} credit
+ */
+function buildArtistNames(credit) {
+  const names = [credit, ...credit.split(ARTIST_SEPARATOR)].map((name) =>
+    buildPlainWords(name).replace(/^the /, ''),
+  );
+  return names.filter((name) => name !== '');
+}
+
+/**
+ * A name as lowercase words with no accents and no punctuation, so "Beyonce" is "Beyoncé". A
+ * name made of punctuation alone ("!!!") is kept as it is written.
+ * @param {string} name
+ */
+function buildPlainWords(name) {
+  const words = name
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{Letter}\p{Number}]+/gu, ' ')
+    .trim();
+  return words === '' ? name.trim().toLowerCase() : words;
 }
 
 /**
@@ -137,28 +245,6 @@ function isCatalogSong(song) {
   const hasNames =
     typeof song?.attributes?.name === 'string' && typeof song?.attributes?.artistName === 'string';
   return typeof song?.id === 'string' && hasNames;
-}
-
-/**
- * Whether two spellings name the same artist: one holds the other once case, accents and
- * punctuation are gone, so "Beyonce" is "Beyoncé" and "Queen" is in "Queen & David Bowie".
- * @param {string} found
- * @param {string} asked
- */
-function isSameArtist(found, asked) {
-  const foundName = buildPlainName(found);
-  const askedName = buildPlainName(asked);
-  const hasNames = foundName !== '' && askedName !== '';
-  return hasNames && (foundName.includes(askedName) || askedName.includes(foundName));
-}
-
-/** @param {string} name */
-function buildPlainName(name) {
-  return name
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .replace(/[^\p{Letter}\p{Number}]/gu, '');
 }
 
 /** @param {unknown} value */

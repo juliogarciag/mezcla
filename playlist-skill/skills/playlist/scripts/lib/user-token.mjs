@@ -1,4 +1,5 @@
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -35,9 +36,11 @@ export function isUserToken(value) {
 export async function writeUserToken(configDirectory, signIn) {
   const userTokenPath = getUserTokenPath(configDirectory);
   await mkdir(configDirectory, { recursive: true, mode: 0o700 });
-  await writeFile(userTokenPath, `${JSON.stringify(signIn)}\n`, { mode: 0o600 });
-  // `mode` is only for a file that is created: one that was there keeps its own.
-  await chmod(userTokenPath, 0o600);
+  // Written to a new file that only the user can read from its first byte, then moved over the
+  // old one: the token is never in a file with the old one's mode, or behind a link left there.
+  const temporaryPath = `${userTokenPath}.${randomBytes(8).toString('hex')}.tmp`;
+  await writeFile(temporaryPath, `${JSON.stringify(signIn)}\n`, { mode: 0o600, flag: 'wx' });
+  await rename(temporaryPath, userTokenPath);
   return userTokenPath;
 }
 

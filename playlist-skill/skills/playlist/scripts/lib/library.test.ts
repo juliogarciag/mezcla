@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { type AppleRequest, makeAppleStub } from './apple-stub.ts';
-import { readPlaylist, savePlaylist } from './library.mjs';
-
-const PLAYLIST = { name: 'Sunday', description: 'Slow ones', trackIds: ['111', '222'] };
+import { buildSaveReport, readPlaylist, savePlaylist } from './library.mjs';
 
 describe('readPlaylist', () => {
   it('reads a name, a description and catalog ids', () => {
@@ -96,26 +94,100 @@ describe('savePlaylist', () => {
     expect(apple.requests.filter((request) => request.method === 'GET')).toHaveLength(1);
   });
 
-  it('saves nothing and says why when Apple refuses', async () => {
-    const refused = makeAppleStub(() => new Response(null, { status: 401 }));
-    await expect(savePlaylist(refused.session, PLAYLIST)).rejects.toThrow(
+  it('creates the folder for a library that answers 404 to the list of folders', async () => {
+    const apple = makeAppleStub((request) =>
+      request.method === 'POST'
+        ? Response.json({ data: [{ id: 'p.made' }] }, { status: 201 })
+        : undefined,
+    );
+
+    const saved = await savePlaylist(apple.session, PLAYLIST);
+
+    expect(saved.isFolderCreated).toBe(true);
+    expect(apple.requests.filter(isPost)[0]?.body).toEqual({ attributes: { name: 'mezcla' } });
+  });
+
+  it('waits and asks again when the list of folders comes too fast after a search', async () => {
+    let listings = 0;
+    const apple = makeAppleStub((request) => {
+      if (request.method === 'POST') {
+        return Response.json({ data: [{ id: 'p.new' }] }, { status: 201 });
+      }
+      listings += 1;
+      return listings === 1
+        ? new Response(null, { status: 429 })
+        : Response.json({ data: [{ id: 'p.mezcla', attributes: { name: 'mezcla' } }] });
+    });
+
+    expect(await savePlaylist(apple.session, PLAYLIST)).toEqual({
+      playlistId: 'p.new',
+      isFolderCreated: false,
+    });
+  });
+
+  it('saves nothing and says why when Apple refuses or cannot list the folders', async () => {
+    const signedOut = makeAppleStub(() => new Response(null, { status: 403 }));
+    await expect(savePlaylist(signedOut.session, PLAYLIST)).rejects.toThrow(
       'Run connect.mjs to sign in again',
     );
-    expect(refused.requests.filter(isPost)).toHaveLength(0);
+    expect(signedOut.requests.filter(isPost)).toHaveLength(0);
 
+    const broken = makeAppleStub(() => new Response('oops', { status: 500 }));
+    await expect(savePlaylist(broken.session, PLAYLIST)).rejects.toThrow(
+      'Apple Music answered 500 to GET /v1/me/library/playlist-folders',
+    );
+    expect(broken.requests.filter(isPost)).toHaveLength(0);
+  });
+
+  it('passes on what Apple says is wrong with a playlist, and holds no token', async () => {
     const failing = makeAppleStub((request) =>
       request.method === 'POST'
         ? Response.json({ errors: [{ title: 'Bad Request', detail: 'no' }] }, { status: 400 })
         : Response.json({ data: [{ id: 'p.mezcla', attributes: { name: 'mezcla' } }] }),
     );
+
     const failure = await savePlaylist(failing.session, PLAYLIST).catch((error: Error) => error);
+
     expect((failure as Error).message).toContain('Apple Music answered 400');
     expect((failure as Error).message).toContain('Bad Request / no');
     expect((failure as Error).message).not.toContain('token-stub');
   });
+
+  it('says the playlist may exist when the answer to the save is lost', async () => {
+    const apple = makeAppleStub((request) => {
+      if (request.method === 'POST') {
+        throw new Error('socket hang up');
+      }
+      return Response.json({ data: [{ id: 'p.mezcla', attributes: { name: 'mezcla' } }] });
+    });
+
+    await expect(savePlaylist(apple.session, PLAYLIST)).rejects.toThrow(
+      'It may have been done all the same: look in the Music app before trying again.',
+    );
+  });
+});
+
+describe('buildSaveReport', () => {
+  it('reports what was sent and where', async () => {
+    const apple = makeAppleStub((request) =>
+      request.method === 'POST'
+        ? Response.json({ data: [{ id: 'p.new' }] }, { status: 201 })
+        : Response.json({ data: [{ id: 'p.mezcla', attributes: { name: 'mezcla' } }] }),
+    );
+
+    expect(await buildSaveReport(apple.session, PLAYLIST)).toEqual({
+      name: 'Sunday',
+      trackCount: 2,
+      folder: 'mezcla',
+      playlistId: 'p.new',
+      isFolderCreated: false,
+    });
+  });
 });
 
 // ---- Helpers ----
+
+const PLAYLIST = { name: 'Sunday', description: 'Slow ones', trackIds: ['111', '222'] };
 
 function isPost(request: AppleRequest): boolean {
   return request.method === 'POST';

@@ -13,11 +13,15 @@ import { isUserToken } from './user-token.mjs';
 const PAGE_DIRECTORY = new URL('../page/', import.meta.url);
 // A sign-in's token is a few hundred bytes. More than this is not one.
 const BODY_MAX_BYTES = 16 * 1024;
+const PROBLEM_MAX_LENGTH = 500;
+// `localhost` is both of these, and a browser may try either first: the server takes both, so no
+// other process can answer on the one it left.
+const LOOPBACK_ADDRESSES = ['127.0.0.1', '::1'];
 
 /**
  * @typedef {object} ConnectServer
  * @property {string} url The address of the sign-in page.
- * @property {Promise<string>} userToken The token the page sends, once.
+ * @property {Promise<void>} signedIn Settles once the page's token has been stored.
  * @property {() => Promise<void>} stop
  */
 
@@ -25,6 +29,8 @@ const BODY_MAX_BYTES = 16 * 1024;
  * @param {object} options
  * @param {string} options.developerToken
  * @param {number} options.port 0 takes any free port.
+ * @param {(userToken: string) => Promise<unknown>} options.saveUserToken
+ *   Called once, with the token the page sends. The page is told it worked only after this has.
  * @param {(message: string) => void} options.handleProblem
  *   Called with what the page says went wrong: MusicKit's own words, never a token.
  * @returns {Promise<ConnectServer>}
@@ -39,14 +45,20 @@ export async function startConnectServer(options) {
   );
   const script = await readFile(new URL('connect.js', PAGE_DIRECTORY), 'utf8');
 
-  /** @type {(userToken: string) => void} */
-  let giveUserToken;
-  const userToken = new Promise((resolve) => {
-    giveUserToken = resolve;
+  /** @type {() => void} */
+  let finishSignIn = () => {};
+  /** @type {Promise<void>} */
+  const signedIn = new Promise((resolve) => {
+    finishSignIn = resolve;
   });
+  let isSignedIn = false;
   let origin = '';
 
-  const server = createServer((request, response) => {
+  /**
+   * @param {import('node:http').IncomingMessage} request
+   * @param {import('node:http').ServerResponse} response
+   */
+  async function answerRequest(request, response) {
     // A page of another site, or a name that only resolves to this machine, is not this page.
     const isOwnHost = request.headers.host === new URL(origin).host;
     if (!isOwnHost) {
@@ -67,45 +79,109 @@ export async function startConnectServer(options) {
       sendText(response, 404, 'Not found');
       return;
     }
-    readMessage(request, { origin, state }).then((message) => {
-      if (message === null) {
-        sendText(response, 403, 'Forbidden');
-        return;
-      }
-      if (route === 'POST /problem') {
-        options.handleProblem(String(message.message).slice(0, 500));
-        sendText(response, 204, '');
-        return;
-      }
-      if (!isUserToken(message.userToken)) {
-        sendText(response, 400, 'Not a Music User Token');
-        return;
-      }
+    const message = await readMessage(request, { origin, state });
+    if (message === null) {
+      sendText(response, 403, 'Forbidden');
+      return;
+    }
+    if (route === 'POST /problem') {
+      options.handleProblem(buildPrintableText(message.message));
       sendText(response, 204, '');
-      giveUserToken(message.userToken);
-    });
-  });
+      return;
+    }
+    if (!isUserToken(message.userToken)) {
+      sendText(response, 400, 'Not a Music User Token');
+      return;
+    }
+    if (isSignedIn) {
+      sendText(response, 409, 'Already signed in');
+      return;
+    }
+    isSignedIn = true;
+    try {
+      await options.saveUserToken(message.userToken);
+    } catch (error) {
+      isSignedIn = false;
+      throw error;
+    }
+    sendText(response, 204, '');
+    finishSignIn();
+  }
 
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    // The loopback address only: nothing else on the network reaches the page.
-    server.listen(options.port, '127.0.0.1', () => resolve(undefined));
-  });
-  const address = server.address();
-  const hasPort = typeof address === 'object' && address !== null;
-  const port = hasPort ? address.port : options.port;
+  const servers = LOOPBACK_ADDRESSES.map(() =>
+    createServer((request, response) => {
+      // A request that breaks off, or anything else that fails, ends that request and no more.
+      answerRequest(request, response).catch(() => {
+        if (!response.headersSent) {
+          sendText(response, 500, 'The script could not take this');
+        }
+        response.end();
+      });
+    }),
+  );
+  const port = await startListening(servers[0], { port: options.port, address: '127.0.0.1' });
+  try {
+    await startListening(servers[1], { port, address: '::1' });
+  } catch (error) {
+    // A machine with no IPv6 has no second address for anyone to take.
+    const isUnavailable =
+      error instanceof Error && 'code' in error && error.code === 'EADDRNOTAVAIL';
+    if (!isUnavailable) {
+      await stopServers(servers);
+      throw error;
+    }
+  }
   // `localhost`, not the address: a name is what Apple's sign-in is most likely to accept.
   origin = `http://localhost:${port}`;
 
-  return {
-    url: `${origin}/`,
-    userToken,
-    stop: () =>
-      new Promise((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      }),
-  };
+  return { url: `${origin}/`, signedIn, stop: () => stopServers(servers) };
+}
+
+/**
+ * Listens on one loopback address and returns the port. Throws in words when the port is taken.
+ * @param {import('node:http').Server | undefined} server
+ * @param {{ port: number, address: string }} target
+ * @returns {Promise<number>}
+ */
+function startListening(server, target) {
+  return new Promise((resolve, reject) => {
+    if (server === undefined) {
+      reject(new Error('No server to start.'));
+      return;
+    }
+    server.once('error', (error) => {
+      const isTaken = 'code' in error && error.code === 'EADDRINUSE';
+      reject(
+        isTaken
+          ? new Error(
+              `Port ${target.port} is taken on this machine: another connect.mjs may still be waiting. Stop it, or pass --port <n>.`,
+            )
+          : error,
+      );
+    });
+    server.listen(target.port, target.address, () => {
+      const address = server.address();
+      const hasPort = typeof address === 'object' && address !== null;
+      resolve(hasPort ? address.port : target.port);
+    });
+  });
+}
+
+/** @param {import('node:http').Server[]} servers */
+async function stopServers(servers) {
+  await Promise.all(
+    servers.map(
+      (server) =>
+        new Promise((resolve) => {
+          if (!server.listening) {
+            resolve(undefined);
+            return;
+          }
+          server.close(() => resolve(undefined));
+          server.closeAllConnections();
+        }),
+    ),
+  );
 }
 
 /**
@@ -136,8 +212,8 @@ async function readMessage(request, expected) {
   } catch {
     return null;
   }
-  const hasState =
-    typeof message === 'object' && message !== null && isSameText(message.state, expected.state);
+  const isObject = typeof message === 'object' && message !== null;
+  const hasState = isObject && isSameText(message.state, expected.state);
   return hasState ? message : null;
 }
 
@@ -151,17 +227,33 @@ function isSameText(value, expected) {
 }
 
 /**
+ * What a page sent, made safe to print: one short line with no control characters, so it cannot
+ * move the cursor, clear the screen or pass for another line of the script's output.
+ * @param {unknown} value
+ */
+function buildPrintableText(value) {
+  return (
+    String(value)
+      // Everything but printable ASCII and the letters past it: no control character is left.
+      .replace(/[^\x20-\x7e\u00a1-\uffff]/g, ' ')
+      .slice(0, PROBLEM_MAX_LENGTH)
+  );
+}
+
+/**
  * @param {import('node:http').ServerResponse} response
  * @param {string} contentType
  * @param {string} body
  */
 function sendFile(response, contentType, body) {
-  // The page holds a developer token: no cache keeps it. No Referrer-Policy: Apple's sign-in
-  // window reads its referrer to know which page to hand the token back to.
+  // The page holds a developer token: no cache keeps it, and no other site frames it. No
+  // Referrer-Policy: Apple's sign-in window reads its referrer to know which page to hand the
+  // token back to.
   response.writeHead(200, {
     'Content-Type': contentType,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
   });
   response.end(body);
 }

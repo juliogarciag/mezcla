@@ -1,176 +1,130 @@
-import { API_URL, fetchAppleMusic, readAppleErrors, readFirstId } from './apple-music-api.mjs';
-import { FOLDER_NAME } from './library.mjs';
+import {
+  API_URL,
+  fetchStorefront,
+  readAppleErrors,
+  requestAppleMusic,
+} from './apple-music-api.mjs';
+import { searchSongs } from './catalog-search.mjs';
+import { findFolderId } from './library.mjs';
 
 /**
- * Whether the stored sign-in works on Apple's API from a script, and what there is to know about
- * how long it lasts. Every line it reports is safe to paste anywhere: statuses, counts, dates and
- * Apple's own error text, never a token.
+ * Whether Apple accepts the key and the stored sign-in from a script. Every line it reports is
+ * safe to paste anywhere: counts, dates and Apple's own error text, never a token.
  */
 
 const MILLISECONDS_IN_DAY = 24 * 60 * 60 * 1000;
+const TIMEOUT_MILLISECONDS = 30 * 1000;
 
 /**
+ * Whether Apple accepts the developer token by itself, on a request that needs no sign-in.
+ * `isRefused` is Apple saying no to the token: the Team ID, the Key ID or the key is not one it
+ * takes for MusicKit. Any other failure says nothing about the key.
+ * @param {{ developerToken: string, fetchApple: typeof fetch }} options
+ * @returns {Promise<{ isAccepted: boolean, isRefused: boolean, line: string }>}
+ */
+export async function checkDeveloperToken(options) {
+  const name = 'The developer token alone (GET /v1/storefronts/us)';
+  let response;
+  try {
+    response = await options.fetchApple(new URL('/v1/storefronts/us', API_URL), {
+      headers: { Authorization: `Bearer ${options.developerToken}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(TIMEOUT_MILLISECONDS),
+    });
+  } catch {
+    return { isAccepted: false, isRefused: false, line: `${name}: Apple could not be reached.` };
+  }
+  const errors = response.ok ? '' : await readAppleErrors(response);
+  const errorText = errors === '' ? '' : ` (${errors})`;
+  return {
+    isAccepted: response.ok,
+    isRefused: response.status === 401 || response.status === 403,
+    line: `${name}: status ${response.status}${errorText}`,
+  };
+}
+
+/**
+ * Tries what the skill does with a sign-in, reading only: the storefront, a catalog search, the
+ * library and its folders.
  * @param {object} options
  * @param {import('./apple-music-api.mjs').AppleMusicSession} options.session
  * @param {number} options.connectedAt When the sign-in was stored, in milliseconds.
  * @param {number} options.timestamp Now, in milliseconds.
- * @param {boolean} options.shouldCreateFolder Whether to create the `mezcla` folder when missing.
  * @returns {Promise<{ isWorking: boolean, lines: string[] }>}
  */
 export async function checkSignIn(options) {
   const session = options.session;
-  const lines = [summarizeTokenAge(options), summarizeTokenShape(session.userToken)];
+  const days = (options.timestamp - options.connectedAt) / MILLISECONDS_IN_DAY;
+  // Apple gives a sign-in no end date, so its age is what there is to go by.
+  const lines = [
+    `Signed in ${days.toFixed(1)} days ago (${new Date(options.connectedAt).toISOString()}).`,
+  ];
 
-  const storefront = await requestApple(session, 'GET', '/v1/me/storefront');
-  const storefrontId = readFirstId(storefront.body);
-  lines.push(`${storefront.line} (storefront: ${storefrontId ?? 'none'})`);
-  if (storefrontId === null) {
-    lines.push('The sign-in does not work from a script: Apple gave no storefront for it.');
+  const storefront = await runStep({
+    lines,
+    name: 'Your storefront',
+    runWork: () => fetchStorefront(session),
+    summarizeAnswer: (id) => id,
+  });
+  if (storefront === undefined) {
+    lines.push('The sign-in does not work from a script.');
     return { isWorking: false, lines };
   }
+  const search = await runStep({
+    lines,
+    name: 'A catalog search',
+    runWork: async () => {
+      const song = { title: 'Billie Jean', artist: 'Michael Jackson' };
+      const [result] = await searchSongs(session, storefront, [song]);
+      if (result?.problem !== undefined) {
+        throw new Error(result.problem);
+      }
+      return result?.match ?? null;
+    },
+    summarizeAnswer: (match) =>
+      match === null ? 'answered, with no song' : `found ${match.title} by ${match.artist}`,
+  });
+  const library = await runStep({
+    lines,
+    name: 'Your library',
+    runWork: () => requestAppleMusic(session, '/v1/me/library/playlists?limit=1'),
+    summarizeAnswer: () => 'answered',
+  });
+  const folder = await runStep({
+    lines,
+    name: 'The mezcla folder',
+    runWork: () => findFolderId(session),
+    summarizeAnswer: (id) => (id === null ? 'not there yet: the first save creates it' : 'found'),
+  });
 
-  const search = await requestApple(
-    session,
-    'GET',
-    `/v1/catalog/${encodeURIComponent(storefrontId)}/search?term=Billie+Jean+Michael+Jackson&types=songs&limit=1`,
-  );
-  const song = search.body?.results?.songs?.data?.[0]?.attributes;
-  const songText = song === undefined ? 'no song' : `${song.name} by ${song.artistName}`;
-  lines.push(`${search.line} (first result: ${songText})`);
-
-  const playlists = await requestApple(session, 'GET', '/v1/me/library/playlists?limit=1');
-  lines.push(playlists.line);
-
-  // How a library's folders are listed is not in Apple's reference: this says what it answers.
-  const folders = await requestApple(session, 'GET', '/v1/me/library/playlist-folders');
-  lines.push(`${folders.line} (${summarizeFolders(folders.body)})`);
-  const hasFolder = hasOwnFolder(folders.body);
-
-  const shouldCreate = options.shouldCreateFolder && !hasFolder;
-  if (shouldCreate) {
-    const created = await requestApple(session, 'POST', '/v1/me/library/playlist-folders', {
-      attributes: { name: FOLDER_NAME },
-    });
-    const createdId = readFirstId(created.body);
-    lines.push(`${created.line} (folder ${createdId === null ? 'not created' : 'created'})`);
-  }
-  const isSkipped = options.shouldCreateFolder && hasFolder;
-  if (isSkipped) {
-    lines.push(`The library already has a ${FOLDER_NAME} folder: nothing was created.`);
-  }
-
-  const isWorking = storefront.isOk && search.isOk && playlists.isOk;
+  const isWorking = [search, library, folder].every((answer) => answer !== undefined);
   lines.push(
     isWorking
       ? 'The sign-in works from a script: Apple answered the catalog and the library.'
-      : 'The sign-in does not fully work from a script: see the statuses above.',
+      : 'The sign-in does not fully work from a script: see the lines above.',
   );
   return { isWorking, lines };
 }
 
 /**
- * Whether Apple accepts the developer token by itself, on a request that needs no sign-in. A
- * refusal here means the Team ID, the Key ID or the key is not one Apple takes for MusicKit, and
- * no sign-in can work until it does.
- * @param {{ developerToken: string, fetchApple: typeof fetch }} options
- * @returns {Promise<{ isAccepted: boolean, line: string }>}
+ * Runs one step and adds the line that reports it. Returns the step's answer, or undefined when
+ * it failed.
+ * @template Answer
+ * @param {object} step
+ * @param {string[]} step.lines
+ * @param {string} step.name
+ * @param {() => Promise<Answer>} step.runWork
+ * @param {(answer: Answer) => string} step.summarizeAnswer
+ * @returns {Promise<Answer | undefined>}
  */
-export async function checkDeveloperToken(options) {
-  const name = 'GET /v1/storefronts/us with the developer token alone';
-  let response;
+async function runStep(step) {
   try {
-    response = await options.fetchApple(new URL('/v1/storefronts/us', API_URL), {
-      headers: { Authorization: `Bearer ${options.developerToken}` },
-    });
-  } catch {
-    return { isAccepted: false, line: `${name} → Apple could not be reached` };
+    const answer = await step.runWork();
+    step.lines.push(`${step.name}: ${step.summarizeAnswer(answer)}.`);
+    return answer;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'It failed.';
+    step.lines.push(`${step.name}: failed. ${reason}`);
+    return undefined;
   }
-  const errors = response.ok ? '' : await readAppleErrors(response);
-  const errorText = errors === '' ? '' : `: ${errors}`;
-  return { isAccepted: response.ok, line: `${name} → ${response.status}${errorText}` };
-}
-
-/**
- * One request to Apple and the line that reports it.
- * @param {import('./apple-music-api.mjs').AppleMusicSession} session
- * @param {'GET' | 'POST'} method
- * @param {string} path
- * @param {unknown} [body]
- * @returns {Promise<{ isOk: boolean, line: string, body: any }>}
- */
-async function requestApple(session, method, path, body) {
-  // The path without its query: enough to say which request, and short.
-  const name = `${method} ${path.split('?')[0]}${path.includes('?') ? '?…' : ''}`;
-  let response;
-  try {
-    response = await fetchAppleMusic(session, path, {
-      method,
-      ...(body === undefined
-        ? {}
-        : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-    });
-  } catch {
-    return { isOk: false, line: `${name} → Apple could not be reached`, body: null };
-  }
-  if (!response.ok) {
-    const errors = await readAppleErrors(response);
-    const errorText = errors === '' ? '' : `: ${errors}`;
-    return { isOk: false, line: `${name} → ${response.status}${errorText}`, body: null };
-  }
-  let answer = null;
-  try {
-    answer = await response.json();
-  } catch {
-    // An answer with no JSON in it has nothing to read: the status is reported as it is.
-  }
-  return { isOk: true, line: `${name} → ${response.status}`, body: answer };
-}
-
-/** @param {{ connectedAt: number, timestamp: number }} options */
-function summarizeTokenAge(options) {
-  const days = (options.timestamp - options.connectedAt) / MILLISECONDS_IN_DAY;
-  const connectedDate = new Date(options.connectedAt).toISOString();
-  return `Signed in ${days.toFixed(1)} days ago (${connectedDate}).`;
-}
-
-/**
- * What the token says about its own end, when it says anything: a JWT carries `exp`.
- * @param {string} userToken
- */
-function summarizeTokenShape(userToken) {
-  const parts = userToken.split('.');
-  const size = `${userToken.length} characters`;
-  if (parts.length !== 3) {
-    return `The token is opaque (${size}, not a JWT): it does not say when it ends.`;
-  }
-  let claims;
-  try {
-    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-  } catch {
-    return `The token has three parts and its middle is not JSON (${size}): it does not say when it ends.`;
-  }
-  const hasEnd = typeof claims?.exp === 'number';
-  if (!hasEnd) {
-    return `The token is a JWT with no "exp" claim (${size}): it does not say when it ends.`;
-  }
-  const issued = typeof claims.iat === 'number' ? new Date(claims.iat * 1000).toISOString() : '?';
-  return `The token is a JWT (${size}): issued ${issued}, ends ${new Date(claims.exp * 1000).toISOString()}.`;
-}
-
-/** @param {any} body */
-function summarizeFolders(body) {
-  const folders = Array.isArray(body?.data) ? body.data : null;
-  if (folders === null) {
-    return 'no list';
-  }
-  return `${folders.length} listed, ${FOLDER_NAME} ${hasOwnFolder(body) ? 'among them' : 'not among them'}`;
-}
-
-/** @param {any} body */
-function hasOwnFolder(body) {
-  const folders = Array.isArray(body?.data) ? body.data : [];
-  return folders.some((folder) => {
-    const name = folder?.attributes?.name;
-    return typeof name === 'string' && name.toLowerCase() === FOLDER_NAME;
-  });
 }

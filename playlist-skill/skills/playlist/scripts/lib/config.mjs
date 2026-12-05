@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 
 /**
  * The user's own Apple key, which they describe in a folder outside any repository,
@@ -57,16 +57,17 @@ export class ConfigError extends Error {
  * @param {Record<string, string | undefined>} environment
  */
 export function getConfigDirectory(environment = process.env) {
-  return environment.MEZCLA_CONFIG_DIR ?? join(homedir(), '.config', 'mezcla');
+  // `||`: a variable set to nothing is not a folder.
+  return environment.MEZCLA_CONFIG_DIR || join(homedir(), '.config', 'mezcla');
 }
 
 /** @param {string} configDirectory */
-export function getConfigPath(configDirectory) {
+function getConfigPath(configDirectory) {
   return join(configDirectory, CONFIG_FILE_NAME);
 }
 
 /** @param {string} configDirectory */
-export function getPrivateKeyPath(configDirectory) {
+function getPrivateKeyPath(configDirectory) {
   return join(configDirectory, PRIVATE_KEY_FILE_NAME);
 }
 
@@ -80,19 +81,24 @@ export async function readConfig(configDirectory) {
   let text;
   try {
     text = await readFile(configPath, 'utf8');
-  } catch {
-    throw new ConfigError('missing', `Mezcla is not set up yet: there is no ${configPath}.`);
+  } catch (error) {
+    const isMissing = error instanceof Error && 'code' in error && error.code === 'ENOENT';
+    if (isMissing) {
+      throw new ConfigError('missing', `Mezcla is not set up yet: there is no ${configPath}.`);
+    }
+    throw new ConfigError('malformed', `${configPath} is there and could not be opened.`);
   }
   let config;
   try {
-    config = JSON.parse(removeComments(text));
+    // An editor may put a byte-order mark first, which JSON does not take.
+    config = JSON.parse(removeComments(text.replace(/^\uFEFF/, '')));
   } catch {
     throw new ConfigError(
       'malformed',
       `${configPath} cannot be read: check its quotes, commas and braces.`,
     );
   }
-  const isObject = typeof config === 'object' && config !== null;
+  const isObject = typeof config === 'object' && config !== null && !Array.isArray(config);
   const problems = isObject ? findConfigProblems(config) : ['it is not a JSON object'];
   if (problems.length > 0) {
     throw new ConfigError(
@@ -105,7 +111,7 @@ export async function readConfig(configDirectory) {
     teamId: config.teamId,
     keyId: config.keyId,
     privateKeyPath: hasOwnKeyPath
-      ? buildAbsolutePath(config.privateKeyPath)
+      ? buildAbsolutePath(config.privateKeyPath, configDirectory)
       : getPrivateKeyPath(configDirectory),
   };
 }
@@ -248,8 +254,18 @@ function isFilledText(value) {
   return typeof value === 'string' && value !== '';
 }
 
-/** @param {string} path */
-function buildAbsolutePath(path) {
+/**
+ * A path as the config gives it, made absolute: `~` is the home folder, and a path that starts
+ * nowhere starts at the config's folder, wherever a script is run from.
+ * @param {string} path
+ * @param {string} configDirectory
+ */
+function buildAbsolutePath(path, configDirectory) {
   const isInHome = path === '~' || path.startsWith('~/');
-  return isInHome ? join(homedir(), path.slice(1)) : path;
+  if (isInHome) {
+    return join(homedir(), path.slice(1));
+  }
+  return isAbsolute(path) ? path : join(configDirectory, path);
 }
+
+export const __testing__ = { getConfigPath, getPrivateKeyPath };

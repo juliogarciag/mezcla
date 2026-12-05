@@ -21,9 +21,15 @@ const SIGN_IN_TIMEOUT_MILLISECONDS = 10 * 60 * 1000;
 async function runConnect() {
   const configDirectory = getConfigDirectory();
   const developerToken = await loadDeveloperToken(configDirectory);
+  let storedPath = '';
+  let tokenLength = 0;
   const server = await startConnectServer({
     developerToken,
     port: readPort(process.argv),
+    saveUserToken: async (userToken) => {
+      tokenLength = userToken.length;
+      storedPath = await writeUserToken(configDirectory, { userToken, connectedAt: Date.now() });
+    },
     handleProblem: (message) => console.error(`The sign-in page says: ${message}`),
   });
   console.log(`Sign-in page: ${server.url}`);
@@ -40,15 +46,11 @@ async function runConnect() {
     console.error('Nobody signed in for 10 minutes. Nothing was stored.');
     process.exit(1);
   }, SIGN_IN_TIMEOUT_MILLISECONDS);
-  const userToken = await server.userToken;
+  await server.signedIn;
   clearTimeout(timeout);
-  const userTokenPath = await writeUserToken(configDirectory, {
-    userToken,
-    connectedAt: Date.now(),
-  });
   await server.stop();
   console.log(
-    `Apple signed you in. The sign-in (a token of ${userToken.length} characters) is stored in ${userTokenPath}, readable by you only.`,
+    `Apple signed you in. The sign-in (a token of ${tokenLength} characters) is stored in ${storedPath}, readable by you only.`,
   );
 }
 

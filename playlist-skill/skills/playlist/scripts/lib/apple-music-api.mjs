@@ -7,6 +7,8 @@ export const API_URL = 'https://api.music.apple.com';
 // Apple answers 429 to requests that come too fast. A request waits and is sent again this often.
 const RETRY_LIMIT = 3;
 const RETRY_DELAY_MILLISECONDS = 1000;
+// A request Apple has not answered by then is given up, so no script hangs.
+const TIMEOUT_MILLISECONDS = 30 * 1000;
 
 /**
  * @typedef {object} AppleMusicSession
@@ -17,12 +19,12 @@ const RETRY_DELAY_MILLISECONDS = 1000;
  */
 
 /**
- * Why Apple Music could not be used. `session_ended`: Apple no longer accepts the sign-in.
- * `unavailable`: anything else.
+ * Why Apple Music could not be used. `key_refused`: Apple does not accept the developer token.
+ * `session_ended`: Apple does not accept the sign-in. `unavailable`: anything else.
  */
 export class AppleMusicError extends Error {
   /**
-   * @param {'session_ended' | 'unavailable'} kind
+   * @param {'key_refused' | 'session_ended' | 'unavailable'} kind
    * @param {string} message
    */
   constructor(kind, message) {
@@ -47,6 +49,9 @@ export async function fetchAppleMusic(session, path, init = {}) {
   }
   return session.fetchApple(url, {
     ...init,
+    // A redirect would carry the user token to wherever it points: none is followed.
+    redirect: 'error',
+    signal: AbortSignal.timeout(TIMEOUT_MILLISECONDS),
     headers: {
       ...init.headers,
       Authorization: `Bearer ${session.developerToken}`,
@@ -58,10 +63,11 @@ export async function fetchAppleMusic(session, path, init = {}) {
 /**
  * A request whose answer is wanted as JSON: sent again when Apple says it came too fast, and
  * failed with an AppleMusicError when Apple refuses the sign-in, cannot be reached or answers
- * with an error. A `body` is sent as JSON with a POST.
+ * with an error. A `body` is sent as JSON with a POST. With `isMissingAllowed`, a 404 is an
+ * answer, null, and not a failure.
  * @param {AppleMusicSession} session
  * @param {string} path
- * @param {{ body?: unknown }} options
+ * @param {{ body?: unknown, isMissingAllowed?: boolean }} options
  * @returns {Promise<any>}
  */
 export async function requestAppleMusic(session, path, options = {}) {
@@ -79,14 +85,23 @@ export async function requestAppleMusic(session, path, options = {}) {
     try {
       response = await fetchAppleMusic(session, path, init);
     } catch {
-      throw new AppleMusicError('unavailable', `Apple Music could not be reached (${name}).`);
+      throw new AppleMusicError('unavailable', buildUnreachableMessage(name, hasBody));
     }
-    const isRefused = response.status === 401 || response.status === 403;
-    if (isRefused) {
+    if (response.status === 401) {
+      throw new AppleMusicError(
+        'key_refused',
+        'Apple does not accept the developer token (status 401): check the Team ID, the Key ID and the key in ~/.config/mezcla. check.mjs says more.',
+      );
+    }
+    if (response.status === 403) {
       throw new AppleMusicError(
         'session_ended',
-        'Apple Music no longer accepts the stored sign-in. Run connect.mjs to sign in again.',
+        'Apple Music refused the stored sign-in (status 403). Run connect.mjs to sign in again. If it keeps happening, the Apple ID may have no Apple Music subscription, or Sync Library may be off.',
       );
+    }
+    const isMissing = response.status === 404 && options.isMissingAllowed === true;
+    if (isMissing) {
+      return null;
     }
     const shouldRetry = response.status === 429 && attempt < RETRY_LIMIT;
     if (shouldRetry) {
@@ -109,6 +124,18 @@ export async function requestAppleMusic(session, path, options = {}) {
       return null;
     }
   }
+}
+
+/**
+ * @param {string} name
+ * @param {boolean} isWrite
+ */
+function buildUnreachableMessage(name, isWrite) {
+  if (isWrite) {
+    // The request may have arrived and only its answer been lost.
+    return `Apple Music did not answer ${name}. It may have been done all the same: look in the Music app before trying again.`;
+  }
+  return `Apple Music could not be reached (${name}).`;
 }
 
 /**

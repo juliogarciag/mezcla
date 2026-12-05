@@ -1,5 +1,3 @@
-import { readFile } from 'node:fs/promises';
-
 import {
   ConfigError,
   getConfigDirectory,
@@ -52,16 +50,12 @@ export async function loadSession(configDirectory) {
 }
 
 /**
- * A script's input: the file named as its first argument, or what is piped to it.
- * @param {string[]} argv
+ * A script's input: what is piped to it. Nothing is read from a path, so a script opens no file
+ * but the ones in the config folder.
  */
-export async function readInput(argv) {
-  const path = argv.slice(2).find((argument) => !argument.startsWith('--'));
-  if (path !== undefined) {
-    return readFile(path, 'utf8');
-  }
+export async function readInput() {
   if (process.stdin.isTTY) {
-    throw new Error('Give the JSON as a file path, or pipe it in.');
+    throw new Error('Pipe the JSON in: nothing was given on standard input.');
   }
   let text = '';
   for await (const chunk of process.stdin.setEncoding('utf8')) {
@@ -82,23 +76,34 @@ export async function runScript(runWork) {
     console.error(error instanceof Error ? error.message : 'Something failed.');
     const isConfigMissing = error instanceof ConfigError && error.kind === 'missing';
     if (isConfigMissing) {
-      const files = await writeSetupFiles(getConfigDirectory());
-      console.error(
-        [
-          '',
-          'Two files to fill in were created for you:',
-          `  1. ${files.configPath}`,
-          '     Paste your Team ID and your Key ID. Its comments say where to find them.',
-          `  2. ${files.privateKeyPath}`,
-          '     Paste the contents of the .p8 file Apple gave you for that key.',
-          '',
-          'To open both in TextEdit:',
-          `  open -e "${files.configPath}" "${files.privateKeyPath}"`,
-          '',
-          'Then run this command again.',
-        ].join('\n'),
-      );
+      await showSetup();
     }
     process.exit(1);
   }
+}
+
+/** Creates the files to fill in and says what goes in each. */
+async function showSetup() {
+  let files;
+  try {
+    files = await writeSetupFiles(getConfigDirectory());
+  } catch {
+    console.error(`\nThe folder ${getConfigDirectory()} could not be created or written to.`);
+    return;
+  }
+  console.error(
+    [
+      '',
+      'Two files to fill in were created for you:',
+      `  1. ${files.configPath}`,
+      '     Paste your Team ID and your Key ID. Its comments say where to find them.',
+      `  2. ${files.privateKeyPath}`,
+      '     Paste the contents of the .p8 file Apple gave you for that key.',
+      '',
+      'To open both in TextEdit:',
+      `  open -e "${files.configPath}" "${files.privateKeyPath}"`,
+      '',
+      'Then run this command again.',
+    ].join('\n'),
+  );
 }

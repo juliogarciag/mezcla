@@ -11,6 +11,8 @@ export interface AppleRequest {
   developerToken: string | null;
   userToken: string | null;
   body: unknown;
+  redirect: RequestRedirect | undefined;
+  hasTimeout: boolean;
 }
 
 type Answer = (request: AppleRequest) => Response | undefined;
@@ -28,6 +30,8 @@ export function makeAppleStub(answerRequest: Answer): {
       developerToken: headers.get('Authorization'),
       userToken: headers.get('Music-User-Token'),
       body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+      redirect: init?.redirect,
+      hasTimeout: init?.signal instanceof AbortSignal,
     };
     requests.push(request);
     return (

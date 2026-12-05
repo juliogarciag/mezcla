@@ -12,32 +12,32 @@ This file describes the structure the repository has and is growing into. Correc
 - The session where a request arrives never does the work itself. It creates the ticket, gives it a short title (`ticketTitle`, and `ticketKebabTitle` in kebab case), starts a new agent session named `[ticketNumber] - {ticketTitle}`, and stays in the conversation with the human.
 - The new session takes over the ticket: it assigns the ticket to itself and does everything below.
   - Size the ticket first. State Small, Medium or Large with a one-line reason, then proceed; nobody has to confirm. A `size:S`, `size:M` or `size:L` label overrides it. When a ticket fits no tier, pick the next one up.
-    - Small: docs, config, or a data-only change. 1 independent review. Verified by running the change once.
-    - Medium: an ordinary change built from the pieces that exist: a script's behavior, a module under `scripts/lib/` that neither holds a secret nor reaches Apple, what `SKILL.md` tells Claude. 2 independent reviews.
-    - Large: a change to what every session stands on: where a secret is read, stored or sent (`config.mjs`, `developer-token.mjs`, `user-token.mjs`, `apple-music-api.mjs`), the sign-in server and its page, a first dependency or build step for the skill, a new external service, how the plugin is packaged, or anything that needs an ADR. 3 independent reviews and an ADR.
-    - A security pass is added to any tier when the change adds a dependency or reads anything from outside the skill: a file, an environment variable, standard input, the network.
+    - Small: docs, or config that changes nothing a user types or runs. 1 independent review. Verified by running the change once.
+    - Medium: an ordinary change built from the pieces that exist: what a script does with what it is given, logic under `scripts/lib/` that reaches Apple only through `requestAppleMusic` (the matching in `catalog-search.mjs`, the folder and playlist calls in `library.mjs`), how `SKILL.md` has Claude run a session. 2 independent reviews.
+    - Large: a change to what every session stands on: where a secret is read, stored or sent (`config.mjs`, `developer-token.mjs`, `user-token.mjs`, `apple-music-api.mjs`, `script.mjs`, `sign-in-check.mjs`, `connect.mjs`), any new `fetch` or new read of the config folder, the sign-in server and its page, the `allowed-tools` line of `SKILL.md`, a first dependency or build step for the skill, a new external service, the two manifests under `.claude-plugin/` folders, or anything that needs an ADR. 3 independent reviews and an ADR. A change that fits two tiers is the larger one.
+    - A security pass is added to any tier when the change adds a dependency, reads anything from outside the skill (a file, an environment variable, standard input, the network) or changes what `SKILL.md` pre-approves.
   - Review rounds are capped: apply must-fix findings and re-review once. If the second round still finds a must-fix, fix it and say so in the PR; there is no third round. Should-fix findings go into one unreviewed follow-up commit or into a ticket.
   - A ticket whose result is only findings reports them in its final message and proposes tickets. It gets no worktree, branch or PR.
   - Work in a git worktree named `{ticketNumber}-{ticketKebabTitle}` with a branch of the same name, cut from `origin/main` after a fetch. A ticket that needs an unmerged ticket's code merges that branch into its own (never a rebase).
   - Every PR's base is `main`, and tickets aim for one PR each. The PR body is `.github/pull_request_template.md` filled in, leading with a plain summary of what changed and why.
-  - When the PR is ready, the result is ready to try without being asked: the final message gives the command that loads the skill from the worktree (`claude --plugin-dir <worktree>/playlist-skill`) and the proof.
+  - When the PR is ready, the result is ready to try without being asked: the final message gives the command that loads the skill from the worktree (`claude --plugin-dir <worktree>/playlist-skill`), for the human to run, and the proof.
   - Once a human has approved the PR, you merge it.
 
 **Done means verified, with proof**
 
 - The work is done only when it has been verified in its entirety from the perspective of its highest-level user: someone who installs the plugin and asks Claude Code for a playlist. Passing unit tests is not that.
-- Two things no agent can do, and the owner does: read or use the Apple key and sign-in in `~/.config/mezcla/`, and so run any step that reaches real Apple. An agent verifies with the tests (a stubbed Apple, a key generated on the spot), by running the scripts as dry runs against a temporary `MEZCLA_CONFIG_DIR`, and by loading the plugin (`claude plugin validate`, `claude --plugin-dir playlist-skill`). The PR says what the owner still has to run against real Apple, and what they ran.
+- Two things no agent can do, and the owner does: read or use the Apple key and sign-in in `~/.config/mezcla/`, and so run any step that reaches real Apple. An agent verifies with the tests (a stubbed Apple, a key generated on the spot), by running the scripts as dry runs against a temporary `MEZCLA_CONFIG_DIR`, and by loading the plugin (`claude plugin validate`, and `claude --plugin-dir playlist-skill` to see the skill listed). In a session with the skill loaded, `search.mjs` and `check.mjs` are pre-approved and read the real config folder: an agent never runs the skill there, only with `MEZCLA_CONFIG_DIR` set to a temporary folder. The PR says what the owner still has to run against real Apple, and what they ran.
 - Decide what you will verify before you build, and write it in the ticket as a checklist.
 - Verification scripts and their output are working files, not part of the change. Keep them out of the PR: write them in `.scratch/{ticketNumber}-{ticketKebabTitle}/` inside the worktree (gitignored).
-- Proof is what a reviewer looks at: the commands that were run and their output, a script's pass/fail lines, a screenshot of the sign-in page when it changed. Push it to a branch named `proof/{ticketNumber}-{ticketKebabTitle}` that is never merged, and link it from the PR by commit SHA. No proof holds a secret.
+- Proof is what a reviewer looks at: the commands that were run and their output, a script's pass/fail lines, and, when the sign-in page changed, the owner's screenshot of it. Push it to a branch named `proof/{ticketNumber}-{ticketKebabTitle}` that is never merged, and link it from the PR by commit SHA. No proof holds a secret.
 - A check that should keep holding after this ticket becomes a real test in the suite. Everything else is thrown away with the scratch folder.
 - Never assert on wall-clock timing: it fails on a loaded machine and says nothing about the product. Anything timing-sensitive is tested with time under the test's control.
 - The final message lists every verification that was run with its result, where the proof is, and what was not verified. Do not claim a check you did not run.
 
 **Stack**
 
-- The skill's scripts are plain `.mjs` with no dependency and no build: Node (20 or later) runs an installed copy as it is. Their shapes are written in JSDoc, which nothing type-checks.
-- Around them, for development only: pnpm, Vitest for tests, TypeScript (strict) for the tests and what they import, ESLint, Prettier and knip. One package: the root `package.json` holds every development dependency and script, and Node 24 or later runs them.
+- The skill's scripts are plain `.mjs` with no dependency and no build: Node (20 or later) runs an installed copy as it is. Their shapes are written in JSDoc, which nothing type-checks (`checkJs` is off); the tests, in TypeScript, see the types they import.
+- Around them, for development only: pnpm, Vitest for tests, TypeScript (strict) for the tests, ESLint, Prettier and knip. One package: the root `package.json` holds every development dependency and script, and Node 24 or later runs them.
 - Apple Music is reached with `fetch`; the developer token is signed with WebCrypto, no JWT library. Apple's MusicKit script is loaded from Apple by the sign-in page, for the sign-in only.
 - Claude is the Claude Code session the skill runs in. The skill calls no model.
 - Look for a platform feature of Node before hand-writing infrastructure, and before proposing a dependency: the skill has none, and a first one is a Large ticket.
@@ -51,14 +51,14 @@ playlist-skill/skills/playlist/ `SKILL.md`: how Claude runs a playlist session, 
                                 user run. Each is thin over `scripts/lib/`.
   scripts/lib/                  Everything the scripts do. `config.mjs` (the config folder), `developer-token.mjs`
                                 (signing), `user-token.mjs` (the stored sign-in), `apple-music-api.mjs` (the only
-                                module that sends anything to Apple), `catalog-search.mjs`, `library.mjs`,
+                                module that sends the Music User Token), `catalog-search.mjs`, `library.mjs`,
                                 `connect-server.mjs`, `sign-in-check.mjs`, `script.mjs` (what the four scripts share).
                                 `apple-stub.ts` answers for Apple in tests.
   scripts/page/                 The sign-in page, the skill's only code for a browser.
 .claude-plugin/marketplace.json Lists the plugin (`mezcla`, source `./playlist-skill`), so it installs from GitHub
                                 as `mezcla@mezcla`.
-README.md                       The skill's front page: what it needs, how to install, set up and use it. The only
-                                place those instructions live; `playlist-skill/README.md` points to it.
+README.md                       The skill's front page: what it needs, how to install, set up and use it.
+                                `playlist-skill/README.md` only points to it.
 docs/decisions/                 Architecture decision records.
 eslint.config.js                The naming and condition rules below, as lint.
 knip.jsonc, tsconfig.json, vitest.config.ts, .github/workflows/ci.yml
@@ -69,15 +69,15 @@ knip.jsonc, tsconfig.json, vitest.config.ts, .github/workflows/ci.yml
 
 ADR 4 has the reasons. Each rule ends by naming what enforces it.
 
-- The scripts are plain `.mjs` with no dependency and no build, so Node runs an installed copy as it is. Nothing under `playlist-skill/` imports from outside it (reviews check).
+- The scripts are plain `.mjs` with no dependency and no build, so Node runs an installed copy as it is. A script imports Node's own modules and files under `playlist-skill/`, nothing else; a test adds Vitest (reviews check).
 - No agent reads, prints, copies or looks for what is in `~/.config/mezcla/`: the user's Apple key (`config.jsonc`, `private-key.p8`) and their Apple Music sign-in (`user-token.json`). The user fills in the config and runs every step that reaches real Apple. Tests work in a temporary folder (passed to the functions, or as `MEZCLA_CONFIG_DIR` to a script they run, as a dry run does), sign with a key generated on the spot and answer for Apple with `scripts/lib/apple-stub.ts`: no test reaches Apple (reviews check).
 - The Music User Token leaves the machine in `scripts/lib/apple-music-api.mjs` only, for `api.music.apple.com` only, on a request that follows no redirect; the developer token goes there and to the local sign-in page. Neither is stored in the repository, and the developer token is stored nowhere (`scripts/lib/apple-music-api.test.ts`, `scripts/lib/catalog-search.test.ts`, `scripts/lib/library.test.ts`).
-- No script writes a secret to its output: not the key, not a token, not the Team ID or the Key ID. A message names the file and the field (`scripts/lib/config.test.ts`, `scripts/lib/developer-token.test.ts`, `scripts/scripts.test.ts`; reviews check).
+- No script writes a secret to its output: not the key, not a token, not the Team ID or the Key ID. A message names the file and the field (`scripts/lib/config.test.ts`, `scripts/lib/developer-token.test.ts`, `scripts/lib/sign-in-check.test.ts`, `scripts/lib/library.test.ts`; reviews check).
 - `search.mjs` says of every match whether its title and its artist are the ones asked for, and `SKILL.md` has Claude raise each one that is not: a wrong song is never saved unseen (`scripts/lib/catalog-search.test.ts`; reviews check `SKILL.md`).
 - `save.mjs` is the only script that changes the user's library and `SKILL.md` does not pre-approve it. `search.mjs` and `save.mjs` take their input on standard input only, and no script opens a path from its command line: the scripts read the config folder, the key file the config names and the skill's own sign-in page (`scripts/scripts.test.ts` for a path given to `search.mjs`; reviews check the rest).
 - The sign-in server listens on both loopback addresses and nowhere else, takes a token only from its own origin with the value it put in the page, and serves the page with no `Referrer-Policy`, which Apple's sign-in window needs (`scripts/lib/connect-server.test.ts`).
-- The plugin's name (`mezcla`), the skill's name (`playlist`) and the marketplace's name (`mezcla`) are what a user typed to install it and types to run it (`mezcla@mezcla`, `/mezcla:playlist`). Renaming one breaks every install, so it is a Large ticket, and the README changes with it (`claude plugin validate .` and `claude plugin validate playlist-skill`; reviews check the README).
-- What a user needs to know to install, set up or use the skill is in the root `README.md`; what Claude needs to run a session is in `SKILL.md`. Neither repeats the other's instructions (reviews check).
+- The plugin's name (`mezcla`), the skill's name (`playlist`) and the marketplace's name (`mezcla`) are what a user typed to install it and types to run it (`mezcla@mezcla`, `/mezcla:playlist`). Renaming one breaks every install, so it is a Large ticket, and the README changes with it (reviews check; `claude plugin validate .` and `claude plugin validate playlist-skill` say only that the manifests are well formed).
+- What a user needs to know to install, set up or use the skill is in the root `README.md`, and in no other README. `SKILL.md` is what Claude needs to run a session; an installed copy has no README, so `SKILL.md` carries the setup steps Claude relays, and they agree with the README's (reviews check).
 
 **Naming**
 
@@ -125,7 +125,8 @@ pnpm format
 pnpm check                              # everything CI runs
 claude plugin validate .                # the marketplace file
 claude plugin validate playlist-skill   # the plugin
-claude --plugin-dir playlist-skill      # a session with the skill loaded from this folder: /mezcla:playlist
+claude --plugin-dir playlist-skill      # a session with the skill loaded from this folder. For the human: it
+                                        # reads the real config folder
 ```
 
 Before opening a PR, `pnpm install && pnpm check` must pass. Layout is Prettier's; every `if`, `else` and loop has braces (lint).

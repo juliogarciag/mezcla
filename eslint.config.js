@@ -184,7 +184,6 @@ const BARE_NAMES = [...BARE_WORDS, ...BARE_WORDS.map((word) => word.toUpperCase(
  * so it runs with the project's tsconfig.
  */
 const BOOLEANS_SAY_SO = {
-  'id-denylist': ['error', ...BARE_NAMES],
   '@typescript-eslint/naming-convention': [
     'error',
     {
@@ -220,8 +219,8 @@ export default defineConfig([
   {
     files: ['playlist-skill/**/*.{js,mjs,ts}'],
     rules: {
-      'no-restricted-syntax': ['error', ...READABLE],
       // The boolean rule needs types, so it holds for TypeScript only (BOOLEANS_SAY_SO below).
+      'no-restricted-syntax': ['error', ...READABLE],
       'id-denylist': ['error', ...BARE_NAMES],
     },
   },

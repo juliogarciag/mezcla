@@ -35,6 +35,21 @@ mkdir -p ~/.claude/skills
 ln -s "$PWD/playlist-skill/skills/playlist" ~/.claude/skills/playlist
 ```
 
+## Update
+
+The plugin has no version number: its version is the commit it was installed at, so every change merged here is a new version. To get the latest:
+
+```
+claude plugin marketplace update mezcla
+claude plugin update mezcla@mezcla
+```
+
+The first command fetches this repository's current list, the second installs what it lists. Then start a new Claude Code session, or type `/reload-plugins` in the one that is open. When there is nothing new, the second command says the plugin is already at the latest version, and names a commit.
+
+Claude Code does not update a plugin from GitHub by itself unless you turn that on: in a session, `/plugin`, the Marketplaces tab, `mezcla`, auto-update.
+
+An install made as a personal skill is the checkout itself: `git pull` in it.
+
 ## Set up, once
 
 Ask Claude Code for a playlist. The first time, it proposes a list, fails to look it up, and tells you what is missing:

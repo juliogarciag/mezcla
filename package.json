@@ -27,6 +27,7 @@
     "check": "pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm knip"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "remix": "3.3.0"
   },
   "devDependencies": {

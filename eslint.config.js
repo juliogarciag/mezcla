@@ -94,6 +94,13 @@ const VERBS = [
   'check',
   'summarize',
   'consume',
+  'encode',
+  'answer',
+  'generate',
+  'search',
+  'save',
+  'connect',
+  'request',
 ];
 const NOT_A_VERB = `/^(?!_*(?:${VERBS.join('|')})(?:[A-Z0-9_]|$))/`;
 const NAME_A_FUNCTION_WITH_A_VERB =

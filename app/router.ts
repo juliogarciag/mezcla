@@ -7,6 +7,8 @@ import { createRouter, type RouterContext } from 'remix/router';
 
 import { createRootController } from './actions/controller.tsx';
 import { createInviteController } from './actions/invite/controller.tsx';
+import { createPlaylistController } from './actions/playlist/controller.ts';
+import type { AppleMusicKey } from './actions/playlist/developer-token.ts';
 import { createDatabaseSessionStorage, SESSION_MAX_AGE_SECONDS } from './data/session-storage.ts';
 import { loadAccess } from './middleware/access.ts';
 import { loadContentSecurityPolicy } from './middleware/content-security-policy.ts';
@@ -18,6 +20,20 @@ export interface AppRouterOptions {
   database: D1Database;
   /** Signs the session cookie. */
   sessionSecret: string;
+  /**
+   * The owner's Anthropic API key, which builds playlists for visitors with an invite. Without
+   * it those routes answer "not configured" and the rest of the app works.
+   */
+  anthropicApiKey?: string | undefined;
+  /** Another address for Anthropic's API than its own: a stand-in, when verifying the app. */
+  anthropicBaseUrl?: string | undefined;
+  /** What sends the requests to Anthropic, when it is not the platform's `fetch`: tests'. */
+  fetchAnthropic?: typeof fetch | undefined;
+  /**
+   * The owner's MusicKit key, which signs Apple Music developer tokens. Without it that route
+   * answers "not configured" and the rest of the app works.
+   */
+  appleMusicKey?: AppleMusicKey | undefined;
 }
 
 type AppContext = RouterContext<ReturnType<typeof createAppRouter>>;
@@ -55,6 +71,15 @@ export function createAppRouter(options: AppRouterOptions) {
 
   router.map(routes, createRootController());
   router.map(routes.invite, createInviteController());
+  router.map(
+    routes.playlist,
+    createPlaylistController({
+      anthropicApiKey: options.anthropicApiKey,
+      anthropicBaseUrl: options.anthropicBaseUrl,
+      fetchAnthropic: options.fetchAnthropic,
+      appleMusicKey: options.appleMusicKey,
+    }),
+  );
 
   return router;
 }

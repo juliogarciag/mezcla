@@ -20,6 +20,18 @@ export interface QuotaResult {
   remainingToday: number;
 }
 
+/** What using one replacement song of an invite's daily limit came to. */
+export interface ReplacementResult {
+  /** False when today's limit is reached, or the invite is revoked or gone. */
+  isAllowed: boolean;
+}
+
+/**
+ * How many replacement songs an invite may ask for on one UTC day. Replacing a song does not use
+ * up a playlist, and each replacement is a request on the owner's key: this bounds them.
+ */
+const DAILY_REPLACEMENT_LIMIT = 100;
+
 /** The id of the invite a code redeems, or null when no invite that is not revoked has it. */
 export async function findInviteIdByCode(
   database: D1Database,
@@ -96,6 +108,71 @@ export async function consumeInvitePlaylist(
     return { isAllowed: false, remainingToday: 0 };
   }
   return { isAllowed: true, remainingToday: Math.max(0, row.daily_quota - row.playlist_count) };
+}
+
+/**
+ * Gives back the playlist that `consumeInvitePlaylist` used at `timestamp`, because it was not
+ * built and cost the owner nothing: Anthropic answered with an error, or was not reached. Pass
+ * the same `timestamp`, so a request that began before midnight UTC gives back to the day it
+ * took from.
+ */
+export async function restoreInvitePlaylist(
+  database: D1Database,
+  inviteId: number,
+  timestamp: number,
+): Promise<void> {
+  await database
+    .prepare(
+      `update invite_usage set playlist_count = playlist_count - 1
+       where invite_id = ?1 and usage_day = ?2 and playlist_count > 0`,
+    )
+    .bind(inviteId, buildUsageDay(timestamp))
+    .run();
+}
+
+/**
+ * Uses one replacement song of the invite's limit for the UTC day of `timestamp`
+ * (DAILY_REPLACEMENT_LIMIT), when there is one left. Call it before asking for a replacement on
+ * the owner's key, and ask only when it allows.
+ *
+ * One statement, like `consumeInvitePlaylist`: it adds the day's row with one replacement and no
+ * playlist, or raises the row's count while it is under the limit. Nothing is written, and no row
+ * comes back, when the limit is reached or the invite is revoked or gone. An invite whose
+ * playlists for the day are used up may still replace songs in the ones it built.
+ */
+export async function consumeInviteReplacement(
+  database: D1Database,
+  inviteId: number,
+  timestamp: number,
+): Promise<ReplacementResult> {
+  const row = await database
+    .prepare(
+      `insert into invite_usage (invite_id, usage_day, playlist_count, replacement_count)
+       select id, ?2, 0, 1 from invites
+       where id = ?1 and revoked_at is null
+       on conflict (invite_id, usage_day) do update
+         set replacement_count = replacement_count + 1
+         where replacement_count < ?3
+       returning replacement_count`,
+    )
+    .bind(inviteId, buildUsageDay(timestamp), DAILY_REPLACEMENT_LIMIT)
+    .first<{ replacement_count: number }>();
+  return { isAllowed: row !== null };
+}
+
+/** Gives back the replacement that `consumeInviteReplacement` used at `timestamp`. */
+export async function restoreInviteReplacement(
+  database: D1Database,
+  inviteId: number,
+  timestamp: number,
+): Promise<void> {
+  await database
+    .prepare(
+      `update invite_usage set replacement_count = replacement_count - 1
+       where invite_id = ?1 and usage_day = ?2 and replacement_count > 0`,
+    )
+    .bind(inviteId, buildUsageDay(timestamp))
+    .run();
 }
 
 /** The UTC day a quota is counted on, as `invite_usage.usage_day` holds it: YYYY-MM-DD. */

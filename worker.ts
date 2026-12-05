@@ -1,11 +1,17 @@
 import type { D1Database } from '@cloudflare/workers-types';
 
+import type { AppleMusicKey } from './app/actions/playlist/developer-token.ts';
 import { createAppRouter } from './app/router.ts';
 
 /** The Worker's bindings: `DB` from wrangler.jsonc, the rest from secrets (.dev.vars locally). */
 interface Env {
   DB: D1Database;
   SESSION_SECRET?: string;
+  ANTHROPIC_API_KEY?: string;
+  ANTHROPIC_BASE_URL?: string;
+  APPLE_TEAM_ID?: string;
+  APPLE_KEY_ID?: string;
+  APPLE_MUSIC_PRIVATE_KEY?: string;
 }
 
 // A secret someone could guess lets them sign session cookies.
@@ -31,6 +37,9 @@ function loadRouter(env: Env): AppRouter {
   router ??= createAppRouter({
     database: env.DB,
     sessionSecret: readSessionSecret(env),
+    anthropicApiKey: readOptionalSecret(env.ANTHROPIC_API_KEY),
+    anthropicBaseUrl: readOptionalSecret(env.ANTHROPIC_BASE_URL),
+    appleMusicKey: readAppleMusicKey(env),
   });
   return router;
 }
@@ -43,4 +52,19 @@ function readSessionSecret(env: Env): string {
     );
   }
   return secret;
+}
+
+/** A secret that is not set, or set to nothing (.dev.vars.example), is not there. */
+function readOptionalSecret(value: string | undefined): string | undefined {
+  const secret = value?.trim() ?? '';
+  return secret === '' ? undefined : secret;
+}
+
+/** The MusicKit key, when all three of its parts are set. */
+function readAppleMusicKey(env: Env): AppleMusicKey | undefined {
+  const teamId = readOptionalSecret(env.APPLE_TEAM_ID);
+  const keyId = readOptionalSecret(env.APPLE_KEY_ID);
+  const privateKey = readOptionalSecret(env.APPLE_MUSIC_PRIVATE_KEY);
+  const hasEveryPart = teamId !== undefined && keyId !== undefined && privateKey !== undefined;
+  return hasEveryPart ? { teamId, keyId, privateKey } : undefined;
 }

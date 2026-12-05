@@ -57,11 +57,24 @@ describe('the app router', () => {
       const secondResponse = await router.fetch(`${ORIGIN}/`);
 
       const policy = firstResponse.headers.get('Content-Security-Policy') ?? '';
-      expect(policy).toMatch(/script-src 'nonce-[A-Za-z0-9+/=]+'(;|$)/);
       expect(policy).toContain("default-src 'self'");
       expect(policy).toContain("frame-ancestors 'none'");
-      // Nothing may be loaded from or sent to another origin: no connect-src of its own.
-      expect(policy).not.toContain('connect-src');
+      // What a page may reach on another origin is listed host by host (docs/decisions/0003):
+      // MusicKit's script, Apple's and Anthropic's APIs, Apple's artwork and song previews.
+      const directives = policy.split('; ');
+      expect(directives).toContainEqual(
+        expect.stringMatching(
+          /^script-src 'nonce-[A-Za-z0-9+/=]+' https:\/\/js-cdn\.music\.apple\.com$/,
+        ),
+      );
+      expect(directives).toContainEqual(expect.stringMatching(/^style-src 'nonce-[^' ]+'$/));
+      expect(directives).toContain(
+        "connect-src 'self' https://api.music.apple.com https://api.anthropic.com",
+      );
+      expect(directives).toContain("img-src 'self' https://*.mzstatic.com");
+      expect(directives).toContain('media-src https://audio-ssl.itunes.apple.com');
+      expect(policy).not.toContain('frame-src');
+      expect(policy).not.toContain('unsafe');
       expect(secondResponse.headers.get('Content-Security-Policy')).not.toBe(policy);
     });
 
@@ -76,12 +89,17 @@ describe('the app router', () => {
       );
     });
 
-    it('tells the browser which module hydrates the own key panel, and with which props', async () => {
+    it('tells the browser which modules hydrate the home page, and with which props', async () => {
       const router = createTestRouter(database);
 
       const response = await router.fetch(`${ORIGIN}/`);
 
       expect(readClientEntries(await response.text())).toEqual([
+        {
+          moduleUrl: '/assets/app/actions/public/playlist-builder.js',
+          exportName: 'PlaylistBuilder',
+          props: { inviteRemainingToday: null },
+        },
         {
           moduleUrl: '/assets/app/actions/public/own-key-panel.js',
           exportName: 'OwnKeyPanel',
@@ -152,7 +170,11 @@ describe('the app router', () => {
       const home = await readHomePage(router, cookie);
       expect(home.inviteLabel).toBe('Ana &amp; &lt;friends&gt;');
       expect(home.remainingToday).toBe(20);
-      expect(home.clientEntries).toMatchObject([{ props: { isInviteActive: true } }]);
+      expect(home.clientEntries).toMatchObject([
+        { exportName: 'PlaylistBuilder', props: { inviteRemainingToday: 20 } },
+        { exportName: 'InviteRemaining', props: { remainingToday: 20 } },
+        { exportName: 'OwnKeyPanel', props: { isInviteActive: true } },
+      ]);
     });
 
     it('forgives spaces around the code and capital letters', async () => {
@@ -312,7 +334,10 @@ describe('the app router', () => {
 
       const html = await response.text();
       expect(html).not.toContain('data-access="invite"');
-      expect(readClientEntries(html)).toMatchObject([{ props: { isInviteActive: false } }]);
+      expect(readClientEntries(html)).toMatchObject([
+        { exportName: 'PlaylistBuilder', props: { inviteRemainingToday: null } },
+        { exportName: 'OwnKeyPanel', props: { isInviteActive: false } },
+      ]);
       // The session held nothing else, so it is gone: no row, and the cookie is cleared.
       expect(await countSessions(database)).toBe(0);
       expect(response.headers.get('Set-Cookie')).toMatch(/^mezcla_session=;/);

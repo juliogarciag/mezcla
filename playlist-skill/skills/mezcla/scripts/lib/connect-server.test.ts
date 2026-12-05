@@ -24,6 +24,8 @@ describe('startConnectServer', () => {
 
     expect(new URL(connection.server.url).hostname).toBe('localhost');
     expect(response.headers.get('cache-control')).toBe('no-store');
+    // Apple's sign-in window needs the page's origin as its referrer to give the token back.
+    expect(response.headers.get('referrer-policy')).toBeNull();
     expect(html).toContain('"developerToken":"developer.token.stub"');
     expect(html).toContain('https://js-cdn.music.apple.com/musickit/v3/musickit.js');
     const script = await fetch(new URL('/connect.js', connection.server.url));

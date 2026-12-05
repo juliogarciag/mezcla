@@ -156,12 +156,12 @@ function isSameText(value, expected) {
  * @param {string} body
  */
 function sendFile(response, contentType, body) {
-  // The page holds a developer token: no cache keeps it.
+  // The page holds a developer token: no cache keeps it. No Referrer-Policy: Apple's sign-in
+  // window reads its referrer to know which page to hand the token back to.
   response.writeHead(200, {
     'Content-Type': contentType,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'no-referrer',
   });
   response.end(body);
 }

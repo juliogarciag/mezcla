@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { type AppleRequest, makeAppleStub } from './apple-stub.ts';
-import { buildSaveReport, readPlaylist, savePlaylist } from './library.mjs';
+import { buildSaveReport, readPlaylist } from './library.mjs';
 
 describe('readPlaylist', () => {
   it('reads a name, a description and catalog ids', () => {
@@ -23,7 +23,7 @@ describe('readPlaylist', () => {
   });
 });
 
-describe('savePlaylist', () => {
+describe('buildSaveReport', () => {
   it('saves into the mezcla folder the library has, found on a later page', async () => {
     const apple = makeAppleStub((request) => {
       if (request.method === 'POST') {
@@ -38,9 +38,9 @@ describe('savePlaylist', () => {
       });
     });
 
-    const saved = await savePlaylist(apple.session, PLAYLIST);
+    const saved = await buildSaveReport(apple.session, PLAYLIST);
 
-    expect(saved).toEqual({ playlistId: 'p.new', isFolderCreated: false });
+    expect(saved).toMatchObject({ playlistId: 'p.new', isFolderCreated: false });
     const posts = apple.requests.filter(isPost);
     expect(posts).toHaveLength(1);
     expect(posts[0]?.url.pathname).toBe('/v1/me/library/playlists');
@@ -72,9 +72,9 @@ describe('savePlaylist', () => {
       return Response.json({ data: [{ id: 'p.new' }] }, { status: 201 });
     });
 
-    const saved = await savePlaylist(apple.session, PLAYLIST);
+    const saved = await buildSaveReport(apple.session, PLAYLIST);
 
-    expect(saved).toEqual({ playlistId: 'p.new', isFolderCreated: true });
+    expect(saved).toMatchObject({ playlistId: 'p.new', isFolderCreated: true });
     const posts = apple.requests.filter(isPost);
     expect(posts[0]?.body).toEqual({ attributes: { name: 'mezcla' } });
     expect((posts[1]?.body as { relationships: unknown }).relationships).toMatchObject({
@@ -89,7 +89,7 @@ describe('savePlaylist', () => {
         : Response.json({ data: [], next: 'https://example.com/v1/me/library/more' }),
     );
 
-    await savePlaylist(apple.session, PLAYLIST);
+    await buildSaveReport(apple.session, PLAYLIST);
 
     expect(apple.requests.filter((request) => request.method === 'GET')).toHaveLength(1);
   });
@@ -101,7 +101,7 @@ describe('savePlaylist', () => {
         : undefined,
     );
 
-    const saved = await savePlaylist(apple.session, PLAYLIST);
+    const saved = await buildSaveReport(apple.session, PLAYLIST);
 
     expect(saved.isFolderCreated).toBe(true);
     expect(apple.requests.filter(isPost)[0]?.body).toEqual({ attributes: { name: 'mezcla' } });
@@ -119,7 +119,7 @@ describe('savePlaylist', () => {
         : Response.json({ data: [{ id: 'p.mezcla', attributes: { name: 'mezcla' } }] });
     });
 
-    expect(await savePlaylist(apple.session, PLAYLIST)).toEqual({
+    expect(await buildSaveReport(apple.session, PLAYLIST)).toMatchObject({
       playlistId: 'p.new',
       isFolderCreated: false,
     });
@@ -127,13 +127,13 @@ describe('savePlaylist', () => {
 
   it('saves nothing and says why when Apple refuses or cannot list the folders', async () => {
     const signedOut = makeAppleStub(() => new Response(null, { status: 403 }));
-    await expect(savePlaylist(signedOut.session, PLAYLIST)).rejects.toThrow(
+    await expect(buildSaveReport(signedOut.session, PLAYLIST)).rejects.toThrow(
       'Run connect.mjs to sign in again',
     );
     expect(signedOut.requests.filter(isPost)).toHaveLength(0);
 
     const broken = makeAppleStub(() => new Response('oops', { status: 500 }));
-    await expect(savePlaylist(broken.session, PLAYLIST)).rejects.toThrow(
+    await expect(buildSaveReport(broken.session, PLAYLIST)).rejects.toThrow(
       'Apple Music answered 500 to GET /v1/me/library/playlist-folders',
     );
     expect(broken.requests.filter(isPost)).toHaveLength(0);
@@ -146,7 +146,7 @@ describe('savePlaylist', () => {
         : Response.json({ data: [{ id: 'p.mezcla', attributes: { name: 'mezcla' } }] }),
     );
 
-    const failure = await savePlaylist(failing.session, PLAYLIST).catch((error: Error) => error);
+    const failure = await buildSaveReport(failing.session, PLAYLIST).catch((error: Error) => error);
 
     expect((failure as Error).message).toContain('Apple Music answered 400');
     expect((failure as Error).message).toContain('Bad Request / no');
@@ -161,13 +161,13 @@ describe('savePlaylist', () => {
       return Response.json({ data: [{ id: 'p.mezcla', attributes: { name: 'mezcla' } }] });
     });
 
-    await expect(savePlaylist(apple.session, PLAYLIST)).rejects.toThrow(
+    await expect(buildSaveReport(apple.session, PLAYLIST)).rejects.toThrow(
       'It may have been done all the same: look in the Music app before trying again.',
     );
   });
 });
 
-describe('buildSaveReport', () => {
+describe('the report of a save', () => {
   it('reports what was sent and where', async () => {
     const apple = makeAppleStub((request) =>
       request.method === 'POST'

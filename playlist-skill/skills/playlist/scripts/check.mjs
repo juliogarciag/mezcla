@@ -4,8 +4,8 @@ import { loadDeveloperToken, loadSession, runScript } from './lib/script.mjs';
 import { checkDeveloperToken, checkSignIn } from './lib/sign-in-check.mjs';
 
 /**
- * Says whether Apple accepts the key and the stored sign-in from a script. It only reads, and
- * everything it prints is safe to paste: no token is in it.
+ * Says whether Apple accepts the key and the stored sign-in from a script. It changes nothing at
+ * Apple, and everything it prints is safe to paste: no token is in it.
  *
  *   node check.mjs
  */

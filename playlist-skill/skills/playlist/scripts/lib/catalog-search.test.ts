@@ -107,6 +107,27 @@ describe('searchSongs', () => {
   });
 
   it.each([
+    // asked title, the catalog's title, whether it is the song asked for
+    ['Halo', 'Halo (Live)', true],
+    ['Hey Jude', 'Hey Jude - Remastered 2015', true],
+    ['Billie Jean', 'Billie Jean (Single Version)', true],
+    ['Satisfaction', "(I Can't Get No) Satisfaction", true],
+    ['Revolution 9', 'Revolution', false],
+    ['One', 'One Tree Hill', false],
+    ['Love', 'Love Me Do', false],
+  ])(
+    'compares titles by name, a version note aside: %s against %s',
+    async (title, name, isSameSong) => {
+      const apple = makeAppleStub(() => answerSongs([['1', name, 'Artist']]));
+
+      const [result] = await searchSongs(apple.session, 'us', [{ title, artist: 'Artist' }]);
+
+      expect(result?.isTitleMatch).toBe(isSameSong);
+      expect(result?.isArtistMatch).toBe(true);
+    },
+  );
+
+  it.each([
     // asked artist, catalog artists in the catalog's order, the id expected, whether by the artist
     ['Queen', ['Queens of the Stone Age'], '0', false],
     ['Air', ['Air Supply', 'Air'], '1', true],
@@ -121,6 +142,11 @@ describe('searchSongs', () => {
     ['AC/DC', ['AC/DC'], '0', true],
     ['!!!', ['!!!'], '0', true],
     ['坂本龍一', ['坂本龍一'], '0', true],
+    ['Hers', ['Feathers'], '0', false],
+    ['The Wailers', ['Bob Marley & The Wailers'], '0', false],
+    ['Bob Marley and the Wailers', ['Bob Marley & The Wailers'], '0', true],
+    ['Earth Wind and Fire', ['Earth, Wind & Fire'], '0', true],
+    ['Japan', ['X Japan'], '0', false],
   ])('compares artists by whole names: %s against %j', async (artist, catalogArtists, id, isBy) => {
     const apple = makeAppleStub(() =>
       answerSongs(catalogArtists.map((name, index) => [String(index), 'Song', name])),

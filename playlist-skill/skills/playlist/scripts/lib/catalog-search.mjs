@@ -13,8 +13,9 @@ const SONG_LIMIT = 100;
 const TEXT_MAX_LENGTH = 200;
 const ALTERNATIVE_LIMIT = 3;
 // What joins the artists of a song in a credit: "Queen & David Bowie", "A feat. B", "A, B and C".
-const ARTIST_SEPARATOR =
-  /\s*(?:[,&+/]|\bfeat(?:uring)?\.?|\bft\.?|\bwith\b|\band\b|\bx\b|\by\b)\s*/iu;
+const ARTIST_SEPARATOR = /\s*(?:[,&+/]|\bfeat(?:uring)?\b\.?|\bft\b\.?|\bwith\b|\band\b)\s*/iu;
+// What a title carries after its name: "(Live)", "[Remastered]", " - Single Version".
+const TITLE_QUALIFIER = /\([^)]*\)|\[[^\]]*\]|\s[-–—]\s.*$/gu;
 
 /**
  * @typedef {{ title: string, artist: string }} Song
@@ -29,7 +30,8 @@ const ARTIST_SEPARATOR =
  * @property {string} artist As asked for.
  * @property {CatalogSong | null} match
  * @property {boolean} isTitleMatch
- *   Whether the match's title is, or holds, the one asked for. False means another song.
+ *   Whether the match's title is the one asked for, a version note aside ("Halo (Live)" is
+ *   "Halo"). False means another song.
  * @property {boolean} isArtistMatch
  *   Whether one of the match's artists is one of those asked for. False is worth a look: a cover,
  *   or a spelling the comparison does not see through.
@@ -78,6 +80,7 @@ export async function buildSearchReport(session, songs, options) {
   return {
     storefront,
     songCount: results.length,
+    // How many songs have a match at all: whether each is the right one is in its two flags.
     matchedCount: results.filter((result) => result.match !== null).length,
     results: results.map((result) => {
       const isDoubtful = !result.isTitleMatch || !result.isArtistMatch;
@@ -166,22 +169,21 @@ function findBestMatch(found, song) {
 }
 
 /**
- * How well a catalog title fits the one asked for: 2 when they are the same, 1 when one holds
- * the other as whole words ("Halo" in "Halo (Live)"), 0 when it is another song.
+ * How well a catalog title fits the one asked for: 2 when they are the same, 1 when they are the
+ * same once what follows the name is gone ("Halo (Live)", "Hey Jude - Remastered 2015"), 0 when
+ * it is another song. A title that only holds the other is another song: "One" is not "One Tree
+ * Hill", and "Revolution" is not "Revolution 9".
  * @param {string} found
  * @param {string} asked
  */
 function measureTitleFit(found, asked) {
-  const foundWords = buildPlainWords(found);
-  const askedWords = buildPlainWords(asked);
-  if (foundWords === askedWords) {
+  if (buildPlainWords(found) === buildPlainWords(asked)) {
     return 2;
   }
-  const hasWords = foundWords !== '' && askedWords !== '';
-  const isHeld =
-    ` ${foundWords} `.includes(` ${askedWords} `) || ` ${askedWords} `.includes(` ${foundWords} `);
-  const isPartOfOther = hasWords && isHeld;
-  return isPartOfOther ? 1 : 0;
+  const foundName = buildPlainWords(found.replace(TITLE_QUALIFIER, ' '));
+  const askedName = buildPlainWords(asked.replace(TITLE_QUALIFIER, ' '));
+  const isSameName = foundName !== '' && foundName === askedName;
+  return isSameName ? 1 : 0;
 }
 
 /**
@@ -197,14 +199,24 @@ function isSameArtist(found, asked) {
 }
 
 /**
- * The names in a credit, each made plain, with the whole credit as one more name.
+ * The names in a credit, each made plain, with the whole credit as one more name. A credit like
+ * "Bob Marley & The Wailers" is one name: "The Wailers" alone is somebody else.
  * @param {string} credit
  */
 function buildArtistNames(credit) {
-  const names = [credit, ...credit.split(ARTIST_SEPARATOR)].map((name) =>
-    buildPlainWords(name).replace(/^the /, ''),
-  );
-  return names.filter((name) => name !== '');
+  const parts = credit.split(ARTIST_SEPARATOR);
+  const isOneName = parts.slice(1).some((part) => /^the\b/iu.test(part));
+  const names = isOneName ? [credit] : [credit, ...parts];
+  return names
+    .map((name) =>
+      buildPlainWords(name)
+        // "Simon and Garfunkel" is "Simon & Garfunkel", and "Beatles" is "The Beatles".
+        .replace(/\band\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .replace(/^the /, ''),
+    )
+    .filter((name) => name !== '');
 }
 
 /**

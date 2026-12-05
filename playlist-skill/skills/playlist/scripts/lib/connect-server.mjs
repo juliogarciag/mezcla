@@ -124,8 +124,9 @@ export async function startConnectServer(options) {
     await startListening(servers[1], { port, address: '::1' });
   } catch (error) {
     // A machine with no IPv6 has no second address for anyone to take.
-    const isUnavailable =
-      error instanceof Error && 'code' in error && error.code === 'EADDRNOTAVAIL';
+    const hasCode = error instanceof Error && 'code' in error;
+    const code = hasCode ? error.code : '';
+    const isUnavailable = code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT';
     if (!isUnavailable) {
       await stopServers(servers);
       throw error;

@@ -83,7 +83,7 @@ export async function buildSaveReport(session, playlist) {
  * @param {PlaylistToSave} playlist
  * @returns {Promise<{ playlistId: string | null, isFolderCreated: boolean }>}
  */
-export async function savePlaylist(session, playlist) {
+async function savePlaylist(session, playlist) {
   const existingFolderId = await findFolderId(session);
   const folderId = existingFolderId ?? (await createFolder(session));
   const body = await requestAppleMusic(session, '/v1/me/library/playlists', {

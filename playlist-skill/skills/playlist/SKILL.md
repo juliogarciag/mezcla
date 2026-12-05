@@ -28,7 +28,7 @@ You pick the songs and revise them with the user. The scripts in `${CLAUDE_SKILL
    - `"isArtistMatch": false`: a cover, a tribute band or another song of the same name, unless the match's artist is plainly the same one spelled another way ("P!nk" for "Pink", a name in another script), which is fine;
    - a match whose title or album says live, karaoke, re-recorded, remastered or "tribute" when the original was meant.
 
-   `alternatives` often holds the right version: use its `id` without searching again. Do not repeat the whole list when all is well: say how many matched and show only the exceptions.
+   `alternatives` often holds the right version: use its `id` without searching again. Do not repeat the whole list when all is well: say how many are the songs asked for and show only the exceptions.
 5. **Revise in conversation.** Swap, add, remove and reorder as the user asks. Search only the songs that are new; keep the ids you already have.
 6. **Save on a yes** (see *Save*), then say the playlist's name, how many songs were sent, and that it is in the `mezcla` folder of their library. It can take a minute to show up in the Music app.
 
@@ -45,10 +45,10 @@ node ${CLAUDE_SKILL_DIR}/scripts/search.mjs <<'JSON'
 JSON
 ```
 
-It prints one line of JSON: `storefront` (the user's country, whose catalog was searched), `songCount`, `matchedCount`, and `results` in the order given. Each result has the `title` and `artist` you asked for, then:
+It prints one line of JSON: `storefront` (the user's country, whose catalog was searched), `songCount`, `matchedCount` (how many have a match at all, whatever their flags say), and `results` in the order given. Each result has the `title` and `artist` you asked for, then:
 
 - `match`: `{ id, title, artist, album, releaseDate }` as the catalog spells them, or `null` when it has nothing. `id` is what a saved playlist lists.
-- `isTitleMatch`: whether the match's title is, or holds, the title you asked for.
+- `isTitleMatch`: whether the match's title is the title you asked for, a version note aside ("Halo (Live)" is "Halo"; "One Tree Hill" is not "One").
 - `isArtistMatch`: whether one of the match's artists is one you asked for.
 - `alternatives`: up to three other results of the same search, in the same shape. Present when either flag is false or there is no match. To see them for songs that matched, to pick another version, search those songs again with `--alternatives` after `search.mjs`.
 - `problem`: only when that one song could not be looked up (Apple's answer, in words). Search it again once before calling it missing.
@@ -86,4 +86,4 @@ A script that fails says why in plain words and exits with 1. Relay it and do wh
 
   A sign-in lasts until Apple ends it; Apple does not say how long that is. Nothing else needs redoing: search again once they are back.
 - **"Apple Music did not answer POST ..."** from `save.mjs`: see the rule above. Do not save again before the user has looked.
-- **Anything else**: `node ${CLAUDE_SKILL_DIR}/scripts/check.mjs` reports, with no secret in its output, whether Apple accepts the key and the sign-in. It only reads. Show the user its lines.
+- **Anything else**: `node ${CLAUDE_SKILL_DIR}/scripts/check.mjs` reports, with no secret in its output, whether Apple accepts the key and the sign-in. It changes nothing at Apple. Show the user its lines.

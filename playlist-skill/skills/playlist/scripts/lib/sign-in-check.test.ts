@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { fetchAppleMusic } from './apple-music-api.mjs';
 import { type AppleRequest, makeAppleStub } from './apple-stub.ts';
 import { checkDeveloperToken, checkSignIn } from './sign-in-check.mjs';
 
@@ -104,29 +103,6 @@ describe('checkDeveloperToken', () => {
     expect(busyCheck).toMatchObject({ isAccepted: false, isRefused: false });
     expect(unreachableCheck).toMatchObject({ isAccepted: false, isRefused: false });
     expect(unreachableCheck.line).toContain('could not be reached');
-  });
-});
-
-describe('fetchAppleMusic', () => {
-  it('refuses to send the tokens anywhere but Apple’s API', async () => {
-    const apple = makeAppleStub(answerLibrary);
-
-    await expect(
-      fetchAppleMusic(apple.session, 'https://example.com/v1/me/storefront'),
-    ).rejects.toThrow('Refused to send Apple Music tokens');
-    await expect(fetchAppleMusic(apple.session, '//example.com/v1/me')).rejects.toThrow(
-      'Refused to send Apple Music tokens',
-    );
-    expect(apple.requests).toHaveLength(0);
-  });
-
-  it('follows no redirect, which would carry the user token elsewhere, and gives up on a request Apple leaves hanging', async () => {
-    const apple = makeAppleStub(answerLibrary);
-
-    await fetchAppleMusic(apple.session, '/v1/me/storefront');
-
-    expect(apple.requests[0]?.redirect).toBe('error');
-    expect(apple.requests[0]?.hasTimeout).toBe(true);
   });
 });
 

@@ -35,18 +35,26 @@ export class AppleMusicError extends Error {
 }
 
 /**
- * One request, answered as Apple answered it, whatever the status.
- * @param {AppleMusicSession} session
- * @param {string} path A path on Apple's API, with its query.
- * @param {RequestInit} init
- * @returns {Promise<Response>}
+ * The address of a path on Apple's API. Throws for any other address: the user token goes to
+ * Apple and nowhere else, whatever a caller built.
+ * @param {string} path
  */
-export async function fetchAppleMusic(session, path, init = {}) {
+function buildAppleUrl(path) {
   const url = new URL(path, API_URL);
-  // The user token goes to Apple and nowhere else, whatever address a caller built.
   if (url.origin !== API_URL) {
     throw new Error(`Refused to send Apple Music tokens to ${url.origin}`);
   }
+  return url;
+}
+
+/**
+ * One request, answered as Apple answered it, whatever the status.
+ * @param {AppleMusicSession} session
+ * @param {URL} url An address from buildAppleUrl.
+ * @param {RequestInit} init
+ * @returns {Promise<Response>}
+ */
+function fetchAppleMusic(session, url, init) {
   return session.fetchApple(url, {
     ...init,
     // A redirect would carry the user token to wherever it points: none is followed.
@@ -79,18 +87,19 @@ export async function requestAppleMusic(session, path, options = {}) {
         body: JSON.stringify(options.body),
       }
     : {};
-  const name = `${hasBody ? 'POST' : 'GET'} ${path.split('?')[0]}`;
+  const url = buildAppleUrl(path);
+  const name = `${hasBody ? 'POST' : 'GET'} ${url.pathname}`;
   for (let attempt = 0; ; attempt += 1) {
     let response;
     try {
-      response = await fetchAppleMusic(session, path, init);
+      response = await fetchAppleMusic(session, url, init);
     } catch {
       throw new AppleMusicError('unavailable', buildUnreachableMessage(name, hasBody));
     }
     if (response.status === 401) {
       throw new AppleMusicError(
         'key_refused',
-        'Apple does not accept the developer token (status 401): check the Team ID, the Key ID and the key in ~/.config/mezcla. check.mjs says more.',
+        'Apple does not accept the developer token (status 401): check the Team ID, the Key ID and the key in the config folder. check.mjs says more.',
       );
     }
     if (response.status === 403) {
@@ -117,11 +126,23 @@ export async function requestAppleMusic(session, path, options = {}) {
         `Apple Music answered ${response.status} to ${name}${errorText}`,
       );
     }
+    let text;
     try {
-      return await response.json();
+      text = await response.text();
     } catch {
-      // A success with nothing in it, which Apple gives to some writes.
+      throw new AppleMusicError('unavailable', buildUnreachableMessage(name, hasBody));
+    }
+    // A success with nothing in it, which Apple gives to some writes.
+    if (text.trim() === '') {
       return null;
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new AppleMusicError(
+        'unavailable',
+        `Apple Music gave an answer to ${name} that is not JSON.`,
+      );
     }
   }
 }

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -40,7 +40,13 @@ export async function writeUserToken(configDirectory, signIn) {
   // old one: the token is never in a file with the old one's mode, or behind a link left there.
   const temporaryPath = `${userTokenPath}.${randomBytes(8).toString('hex')}.tmp`;
   await writeFile(temporaryPath, `${JSON.stringify(signIn)}\n`, { mode: 0o600, flag: 'wx' });
-  await rename(temporaryPath, userTokenPath);
+  try {
+    await rename(temporaryPath, userTokenPath);
+  } catch (error) {
+    // The token is not left behind under a name nobody looks for.
+    await rm(temporaryPath, { force: true });
+    throw error;
+  }
   return userTokenPath;
 }
 

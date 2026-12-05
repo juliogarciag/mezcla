@@ -240,7 +240,7 @@ function writeCard(card, song, canSwap) {
   const problem = card.problemElement === undefined ? '' : card.problemElement.textContent;
   card.problemElement = buildElement('p', 'problem', problem);
   card.linkElement = null;
-  card.progressElement = buildElement('progress', '', '');
+  card.progressElement = buildElement('input', 'progress', '');
   card.timeElement = buildElement('span', 'time', '');
   card.swapElement = null;
   const aboutElement = buildElement('div', 'about', '');
@@ -322,7 +322,8 @@ function findStatus(song) {
   return song.clipUrl === null ? 'No clip for this song' : '';
 }
 
-// The cover becomes the play button, with its progress and its time next to the song.
+// The cover becomes the play button, with its bar and its time next to the song. The bar is a
+// slider, so a drag, a press or an arrow key on it moves the clip.
 function addPlayer(card, listenElement) {
   card.coverElement.type = 'button';
   card.signElement.setAttribute('aria-hidden', 'true');
@@ -330,9 +331,17 @@ function addPlayer(card, listenElement) {
   card.coverElement.addEventListener('click', () => {
     handleClipPress(card);
   });
+  card.progressElement.type = 'range';
+  card.progressElement.min = 0;
   card.progressElement.max = 1;
+  card.progressElement.step = 'any';
   card.progressElement.value = 0;
-  card.progressElement.setAttribute('aria-label', `How far the clip of ${card.title} has played`);
+  // Nothing to move in until the clip was started and its length is known.
+  card.progressElement.disabled = true;
+  card.progressElement.setAttribute('aria-label', `Position in the clip of ${card.title}`);
+  card.progressElement.addEventListener('input', () => {
+    handleSeek(card);
+  });
   listenElement.append(card.progressElement, card.timeElement);
 }
 
@@ -408,12 +417,25 @@ function takeClip(card) {
   return clip;
 }
 
+// Moves a card's clip to where its bar was put, playing or paused.
+function handleSeek(card) {
+  const clip = card.clip;
+  const canSeek = clip !== null && hasLength(clip);
+  if (!canSeek) {
+    return;
+  }
+  clip.currentTime = Number(card.progressElement.value) * clip.duration;
+  showProgress(card, clip);
+}
+
 function stopClip(card) {
   const clip = card.clip;
   if (clip === null) {
     return;
   }
   card.clip = null;
+  card.progressElement.value = 0;
+  card.progressElement.disabled = true;
   clip.pause();
   // Lets go of what was loaded, with no address left to load again.
   clip.removeAttribute('src');
@@ -456,11 +478,19 @@ function showPlaying(card, isPlaying) {
 }
 
 function showProgress(card, clip) {
-  const hasLength = Number.isFinite(clip.duration) && clip.duration > 0;
-  card.progressElement.value = hasLength ? clip.currentTime / clip.duration : 0;
-  card.timeElement.textContent = hasLength
+  const isSeekable = hasLength(clip);
+  card.progressElement.value = isSeekable ? clip.currentTime / clip.duration : 0;
+  card.progressElement.disabled = !isSeekable;
+  card.timeElement.textContent = isSeekable
     ? `${buildTime(clip.currentTime)} / ${buildTime(clip.duration)}`
     : buildTime(clip.currentTime);
+  // A slider is read as a share of its length otherwise.
+  card.progressElement.setAttribute('aria-valuetext', card.timeElement.textContent);
+}
+
+// Whether a clip's length is known, which it is not before it starts to load.
+function hasLength(clip) {
+  return Number.isFinite(clip.duration) && clip.duration > 0;
 }
 
 // Seconds as the minutes and seconds a player shows: 0:07.
@@ -509,7 +539,7 @@ function buildSwapPlayer(song, isChoice) {
     element: document.createElement(isChoice ? 'li' : 'div'),
     coverElement: buildCover(song),
     signElement: buildElement('span', 'sign', PLAY_SIGN),
-    progressElement: buildElement('progress', '', ''),
+    progressElement: buildElement('input', 'progress', ''),
     timeElement: buildElement('span', 'time', ''),
     problemElement: buildElement('p', 'problem', ''),
     chooseElement: null,

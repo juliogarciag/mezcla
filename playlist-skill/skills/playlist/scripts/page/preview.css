@@ -173,24 +173,15 @@ button.cover:hover .sign,
   align-items: center;
   justify-content: flex-end;
 }
-progress {
+.progress {
   width: 120px;
-  height: 6px;
-  border: 0;
-  border-radius: 3px;
-  overflow: hidden;
-  background: var(--line);
+  height: 16px;
+  margin: 0;
   accent-color: var(--accent);
-  appearance: none;
+  cursor: pointer;
 }
-progress::-webkit-progress-bar {
-  background: var(--line);
-}
-progress::-webkit-progress-value {
-  background: var(--accent);
-}
-progress::-moz-progress-bar {
-  background: var(--accent);
+.progress:disabled {
+  cursor: default;
 }
 .time {
   min-width: 78px;

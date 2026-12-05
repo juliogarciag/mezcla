@@ -62,7 +62,7 @@ describe('the preview page’s script', () => {
     expect(findChild(card, 'sign')?.textContent).toBe('▶︎');
     expect(findChild(card, 'img')).toMatchObject({ alt: '', loading: 'lazy', decoding: 'async' });
     expect(findChild(card, 'progress')?.attributes.get('aria-label')).toBe(
-      'How far the clip of Halo <b> has played',
+      'Position in the clip of Halo <b>',
     );
     expect(findChild(card, 'a')).toMatchObject({ target: '_blank', rel: 'noopener noreferrer' });
     expect(findChild(card, 'a')?.attributes.get('aria-label')).toBe('Halo <b> in Apple Music');
@@ -134,6 +134,67 @@ describe('the preview page’s script', () => {
       page.clips[0]?.moveTime(7);
       expect([duration, readProgress(card)]).toEqual([duration, { value: 0, time: '0:07' }]);
     }
+  });
+
+  it('moves the clip to where its bar is put, playing or paused', async () => {
+    const page = await openPage();
+    page.sendList(LIST);
+    const card = page.getCards()[0];
+    const bar = findChild(card, 'progress');
+    expect(bar).toMatchObject({ tagName: 'input', type: 'range', min: 0, max: 1, step: 'any' });
+    sendPress(card);
+    const clip = page.clips[0];
+    clip?.moveTime(3);
+
+    sendSeek(card, 0.5);
+
+    expect(clip).toMatchObject({ paused: false, currentTime: 15, pauseCount: 0 });
+    expect(readProgress(card)).toEqual({ value: 0.5, time: '0:15 / 0:30' });
+    expect(bar?.attributes.get('aria-valuetext')).toBe('0:15 / 0:30');
+
+    sendPress(card);
+    sendSeek(card, 0.9);
+
+    // A paused clip is moved and stays paused.
+    expect(clip).toMatchObject({ paused: true, currentTime: 27 });
+    expect(readProgress(card)).toEqual({ value: 0.9, time: '0:27 / 0:30' });
+    expect(page.clips).toHaveLength(1);
+  });
+
+  it('has a bar that moves nothing before the clip has a length', async () => {
+    const page = await openPage();
+    page.sendList(LIST);
+    const card = page.getCards()[0];
+    const bar = findChild(card, 'progress');
+
+    // No clip yet: the bar is off, and an event sent to it all the same makes no clip.
+    expect(bar?.disabled).toBe(true);
+    sendSeek(card, 0.5);
+    expect(page.clips).toHaveLength(0);
+
+    sendPress(card);
+    Object.assign(page.clips[0] ?? {}, { duration: Number.NaN });
+    page.clips[0]?.moveTime(0);
+    expect(bar?.disabled).toBe(true);
+    sendSeek(card, 0.5);
+    expect(page.clips[0]?.currentTime).toBe(0);
+
+    Object.assign(page.clips[0] ?? {}, { duration: 30 });
+    page.clips[0]?.moveTime(1);
+    expect(bar?.disabled).toBe(false);
+  });
+
+  it('turns the bar off again when the clip is let go of', async () => {
+    const page = await openPage();
+    page.sendList(LIST);
+    const card = page.getCards()[0];
+    sendPress(card);
+    page.clips[0]?.moveTime(12);
+
+    page.clips[0]?.sendLoadFailure(4);
+    await Promise.resolve();
+
+    expect(findChild(card, 'progress')).toMatchObject({ disabled: true, value: 0 });
   });
 
   it('stops whichever other clip was playing when one starts', async () => {
@@ -512,8 +573,8 @@ describe('the preview page’s Swap buttons', () => {
       ]);
     }
     expect(page.getCards().map(readListen)).toEqual([
-      ['progress', 'span', 'a'],
-      ['progress', 'span'],
+      ['input', 'span', 'a'],
+      ['input', 'span'],
       [],
     ]);
   });
@@ -535,7 +596,7 @@ describe('the preview page’s Swap buttons', () => {
       '3 songs · 1 with a clip of about 30 seconds · 3 honorable mentions to swap in',
     );
     expect(page.getCards().map(readListen)).toEqual([
-      ['progress', 'span', 'a', 'button'],
+      ['input', 'span', 'a', 'button'],
       ['a', 'button'],
       ['button'],
     ]);
@@ -569,7 +630,7 @@ describe('the preview page’s Swap buttons', () => {
       undefined,
     ]);
     expect(page.getCards()[0]).toBe(card);
-    expect(readListen(card)).toEqual(['progress', 'span', 'a']);
+    expect(readListen(card)).toEqual(['input', 'span', 'a']);
     expect(page.clips[0]).toMatchObject({ paused: false, pauseCount: 0, isLetGo: false });
 
     page.sendList(SWAP_LIST, 6);
@@ -698,7 +759,7 @@ describe('the preview page’s swap dialog', () => {
     expect(findChild(lua, 'sign')?.attributes.get('aria-hidden')).toBe('true');
     expect(findChild(lua, 'choose')).toMatchObject({ tagName: 'button', type: 'button' });
     expect(findChild(lua, 'progress')?.attributes.get('aria-label')).toBe(
-      'How far the clip of Lua has played',
+      'Position in the clip of Lua',
     );
     expect(findChild(lua, 'problem')?.attributes.get('role')).toBe('status');
     // Its cover is a picture and no button: nothing on it is pressed, nothing shows a progress.
@@ -821,6 +882,23 @@ describe('the preview page’s swap dialog', () => {
     sendChoice(getRows(page)[0]);
 
     expect(page.clips[0]).toMatchObject({ paused: false, pauseCount: 0, isLetGo: false });
+  });
+
+  it('moves a mention’s clip by its bar and chooses nothing by it', async () => {
+    const page = await openSwapPage();
+    openSwapDialog(page, 3);
+    const row = getRows(page)[0];
+    sendPress(row);
+    page.clips[0]?.moveTime(3);
+
+    sendSeek(row, 0.5);
+
+    expect(page.clips[0]).toMatchObject({ paused: false, currentTime: 15 });
+    expect(readProgress(row)).toEqual({ value: 0.5, time: '0:15 / 0:30' });
+    expect(readSwapDialog(page)).toMatchObject({
+      slot: { className: 'slot is-empty' },
+      rows: [{ pressed: 'false' }, { pressed: 'false' }, { pressed: 'false' }],
+    });
   });
 
   it('plays a mention’s clip from its cover and chooses nothing by it', async () => {
@@ -2102,6 +2180,16 @@ function readProgress(card: FakeElement | undefined) {
     value: findChild(card, 'progress')?.value,
     time: findChild(card, 'time')?.textContent,
   };
+}
+
+// The bar put at a share of the clip, as a drag or a key on a slider reports it.
+function sendSeek(card: FakeElement | undefined, share: number): void {
+  const bar = findChild(card, 'progress');
+  expect(bar?.listeners.get('input')).toHaveLength(1);
+  if (bar !== undefined) {
+    bar.value = share;
+  }
+  bar?.sendEvent('input');
 }
 
 function sendPress(card: FakeElement | undefined): void {

@@ -20,7 +20,7 @@ This file describes the structure the repository has and is growing into. Correc
   - A ticket whose result is only findings reports them in its final message and proposes tickets. It gets no worktree, branch or PR.
   - Work in a git worktree named `{ticketNumber}-{ticketKebabTitle}` with a branch of the same name, cut from `origin/main` after a fetch. A ticket that needs an unmerged ticket's code merges that branch into its own (never a rebase).
   - Every PR's base is `main`, and tickets aim for one PR each. The PR body is `.github/pull_request_template.md` filled in, leading with a plain summary of what changed and why.
-  - When the PR is ready, the result is ready to try without being asked: the final message gives the command that loads the skill from the worktree (`claude --plugin-dir <worktree>/playlist-skill`), for the human to run, and the proof.
+  - When the PR is ready, the result is ready to try without being asked: the final message gives the command that loads the skill from the worktree (`claude --plugin-dir <worktree>/playlist-skill`), for the human to run the skill with, and the proof.
   - Once a human has approved the PR, you merge it.
 
 **Done means verified, with proof**
@@ -51,7 +51,7 @@ playlist-skill/skills/playlist/ `SKILL.md`: how Claude runs a playlist session, 
                                 user run. Each is thin over `scripts/lib/`.
   scripts/lib/                  Everything the scripts do. `config.mjs` (the config folder), `developer-token.mjs`
                                 (signing), `user-token.mjs` (the stored sign-in), `apple-music-api.mjs` (the only
-                                module that sends the Music User Token), `catalog-search.mjs`, `library.mjs`,
+                                module the Music User Token leaves the machine from), `catalog-search.mjs`, `library.mjs`,
                                 `connect-server.mjs`, `sign-in-check.mjs`, `script.mjs` (what the four scripts share).
                                 `apple-stub.ts` answers for Apple in tests.
   scripts/page/                 The sign-in page, the skill's only code for a browser.
@@ -77,7 +77,7 @@ ADR 4 has the reasons. Each rule ends by naming what enforces it.
 - `save.mjs` is the only script that changes the user's library and `SKILL.md` does not pre-approve it. `search.mjs` and `save.mjs` take their input on standard input only, and no script opens a path from its command line: the scripts read the config folder, the key file the config names and the skill's own sign-in page (`scripts/scripts.test.ts` for a path given to `search.mjs`; reviews check the rest).
 - The sign-in server listens on both loopback addresses and nowhere else, takes a token only from its own origin with the value it put in the page, and serves the page with no `Referrer-Policy`, which Apple's sign-in window needs (`scripts/lib/connect-server.test.ts`).
 - The plugin's name (`mezcla`), the skill's name (`playlist`) and the marketplace's name (`mezcla`) are what a user typed to install it and types to run it (`mezcla@mezcla`, `/mezcla:playlist`). Renaming one breaks every install, so it is a Large ticket, and the README changes with it (reviews check; `claude plugin validate .` and `claude plugin validate playlist-skill` say only that the manifests are well formed).
-- What a user needs to know to install, set up or use the skill is in the root `README.md`, and in no other README. `SKILL.md` is what Claude needs to run a session; an installed copy has no README, so `SKILL.md` carries the setup steps Claude relays, and they agree with the README's (reviews check).
+- What a user needs to know to install, set up or use the skill is in the root `README.md`, and in no other README. `SKILL.md` is what Claude needs to run a session; Claude in a session reads `SKILL.md`, not the README, so `SKILL.md` carries the setup steps Claude relays, and they agree with the README's (reviews check).
 
 **Naming**
 
@@ -125,8 +125,8 @@ pnpm format
 pnpm check                              # everything CI runs
 claude plugin validate .                # the marketplace file
 claude plugin validate playlist-skill   # the plugin
-claude --plugin-dir playlist-skill      # a session with the skill loaded from this folder. For the human: it
-                                        # reads the real config folder
+claude --plugin-dir playlist-skill      # a session with the skill loaded from this folder. An agent starts one
+                                        # only to see the skill listed; running the skill there is the human's
 ```
 
 Before opening a PR, `pnpm install && pnpm check` must pass. Layout is Prettier's; every `if`, `else` and loop has braces (lint).

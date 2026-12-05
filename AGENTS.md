@@ -45,7 +45,8 @@ This file describes the structure the repository has and is growing into. Correc
 **Repository layout**
 
 ```
-playlist-skill/                 The skill, a Claude Code plugin. `.claude-plugin/plugin.json` names it `mezcla`.
+playlist-skill/                 The skill, a Claude Code plugin. `.claude-plugin/plugin.json` names it `mezcla`
+                                and gives it no version. `manifests.test.ts` holds both manifests to that.
 playlist-skill/skills/playlist/ `SKILL.md`: how Claude runs a playlist session, and which scripts are pre-approved.
   scripts/                      `connect.mjs`, `check.mjs`, `search.mjs`, `preview.mjs` and `save.mjs`: what a
                                 session and the user run. `preview-server.mjs` is the preview page's server as
@@ -64,7 +65,7 @@ playlist-skill/skills/playlist/ `SKILL.md`: how Claude runs a playlist session, 
                                 preview page (`preview.*`), whose script draws the cards and plays the clips.
 .claude-plugin/marketplace.json Lists the plugin (`mezcla`, source `./playlist-skill`), so it installs from GitHub
                                 as `mezcla@mezcla`.
-README.md                       The skill's front page: what it needs, how to install, set up and use it.
+README.md                       The skill's front page: what it needs, how to install, update, set up and use it.
                                 `playlist-skill/README.md` only points to it.
 docs/decisions/                 Architecture decision records.
 eslint.config.js                The naming and condition rules below, as lint.
@@ -74,7 +75,7 @@ knip.jsonc, tsconfig.json, vitest.config.ts, .github/workflows/ci.yml
 
 **The skill's rules (non-negotiable)**
 
-ADR 4 has the reasons, and ADRs 6 and 7 those of the preview page. Each rule ends by naming what enforces it.
+ADR 4 has the reasons, ADRs 6 and 7 those of the preview page, and ADR 8 those of the version. Each rule ends by naming what enforces it.
 
 - The scripts are plain `.mjs` with no dependency and no build, so Node runs an installed copy as it is. A script imports Node's own modules and files under `playlist-skill/`, nothing else; a test adds Vitest (reviews check).
 - No agent reads, prints, copies or looks for what is in `~/.config/mezcla/`: the user's Apple key (`config.jsonc`, `private-key.p8`) and their Apple Music sign-in (`user-token.json`). The user fills in the config and runs every step that reaches real Apple. Tests work in a temporary folder (passed to the functions, or as `MEZCLA_CONFIG_DIR` to a script they run, as a dry run does), sign with a key generated on the spot and answer for Apple with `scripts/lib/apple-stub.ts`: no test reaches Apple (reviews check).
@@ -89,8 +90,9 @@ ADR 4 has the reasons, and ADRs 6 and 7 those of the preview page. Each rule end
 - One preview server runs: a list goes to the one on record when it proves the record's key, a start that finds its port held by that server steps aside, and a port held by anything else is passed over for the next of ten. It stops by itself when no list has come for 30 minutes (`scripts/lib/preview-session.test.ts`, `scripts/lib/preview-server.test.ts`).
 - `preview.mjs` takes `--no-open`, `--stop`, `--port <n>` (0 for a test, or 1024 to 65535 and not the sign-in's) and `--idle-seconds <n>` (30 minutes at most) and nothing else on its command line. It makes no request but to its own server (reviews check) and holds no token; of the config it reads one setting, which browser the page opens in, and never the key or the sign-in. The page writes every text it was sent as text, never as markup, loads nothing but its own two files and Apple's clips and covers under a content security policy sent with it, makes a link only of an address on `music.apple.com`, and sends nothing: it only listens to its own server (`scripts/page/preview.test.ts`, `scripts/lib/preview-server.test.ts`, `scripts/lib/config.test.ts`, `scripts/scripts.test.ts`; ADR 7).
 - The sign-in server listens on both loopback addresses and nowhere else, takes a token only from its own origin with the value it put in the page, and serves the page with no `Referrer-Policy`, which Apple's sign-in window needs (`scripts/lib/connect-server.test.ts`).
-- The plugin's name (`mezcla`), the skill's name (`playlist`) and the marketplace's name (`mezcla`) are what a user typed to install it and types to run it (`mezcla@mezcla`, `/mezcla:playlist`). Renaming one breaks every install, so it is a Large ticket, and the README changes with it (reviews check; `claude plugin validate .` and `claude plugin validate playlist-skill` say only that the manifests are well formed).
-- What a user needs to know to install, set up or use the skill is in the root `README.md`, and in no other README. `SKILL.md` is what Claude needs to run a session; Claude in a session reads `SKILL.md`, not the README, so `SKILL.md` carries the setup steps Claude relays, and they agree with the README's (reviews check).
+- The plugin's name (`mezcla`), the skill's name (`playlist`) and the marketplace's name (`mezcla`) are what a user typed to install it and types to run it (`mezcla@mezcla`, `/mezcla:playlist`). Renaming one breaks every install, so it is a Large ticket, and the README changes with it (`playlist-skill/manifests.test.ts` for the plugin's and the marketplace's names; reviews check the skill's name and the README; `claude plugin validate .` and `claude plugin validate playlist-skill` say only that the manifests are well formed).
+- Neither manifest names a `version`: not `plugin.json`, not the plugin's entry in `marketplace.json`. Claude Code then takes the commit as the plugin's version, so every merge to `main` is a new version and the README's two update commands (`claude plugin marketplace update mezcla`, then `claude plugin update mezcla@mezcla`) install it; a version written in either place stays the same from merge to merge and makes the update leave the old code in place. No PR bumps anything, and `claude plugin validate` is never run with `--strict`, which fails on a manifest with no version (`playlist-skill/manifests.test.ts`; ADR 8).
+- What a user needs to know to install, update, set up or use the skill is in the root `README.md`, and in no other README. `SKILL.md` is what Claude needs to run a session; Claude in a session reads `SKILL.md`, not the README, so `SKILL.md` carries the setup steps Claude relays, and they agree with the README's (reviews check).
 
 **Naming**
 
@@ -123,6 +125,7 @@ A name is read on one line of a diff by someone who cannot jump to where it is d
 
 - Tests sit next to the code as `*.test.ts`, import the `.mjs` they test and run headless.
 - A module is tested through what it exports, with a temporary config folder, a key generated on the spot and `apple-stub.ts` in place of Apple's `fetch`. The scripts are tested by running them as Node runs them, with `MEZCLA_CONFIG_DIR` set, and `preview.mjs` with `--no-open --port 0`, a `TMPDIR` of the test's own and a `--stop` when the test ends, so no server is left running (`scripts/scripts.test.ts`). The preview page's script is tested by running it on a stand-in for the browser written in the test (`scripts/page/preview.test.ts`).
+- `playlist-skill/manifests.test.ts` is the one test of no script: it reads the two manifests as JSON.
 - No test runs a browser: that the sign-in page works in Safari, and that the preview page plays Apple's clips, is the owner's to verify against real Apple.
 - A test file reads top-down: imports, `describe` blocks, then fixtures and helpers under a `// ---- Helpers ----` comment.
 - `*.test.ts` is marked `linguist-generated` in `.gitattributes`, so a PR shows the product code first.
@@ -137,7 +140,8 @@ pnpm lint
 pnpm format
 pnpm check                              # everything CI runs
 claude plugin validate .                # the marketplace file
-claude plugin validate playlist-skill   # the plugin
+claude plugin validate playlist-skill   # the plugin. Both pass with a warning that no version is set, which
+                                        # is meant; never with --strict, which fails on it (ADR 8)
 claude --plugin-dir playlist-skill      # a session with the skill loaded from this folder. An agent starts one
                                         # only to see the skill listed; running the skill there is the human's
 ```

@@ -1,0 +1,496 @@
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { readPreview } from './preview-list.mjs';
+import { makePreviewKey, readPreviewRecord, writePreviewRecord } from './preview-record.mjs';
+import { requestPreviewServer } from './preview-server.mjs';
+import {
+  IDLE_SECONDS,
+  openPreviewPage,
+  PREVIEW_PORT,
+  runPreviewServer,
+  showPreview,
+  stopPreview,
+} from './preview-session.mjs';
+
+describe('showPreview', () => {
+  afterEach(stopEverything);
+
+  it('starts a server when none runs, records where, sends the list and opens the page', async () => {
+    const session = await makeSession();
+
+    const report = await showPreview(PREVIEW, session.options);
+
+    const record = await readPreviewRecord(session.recordDirectory);
+    expect(session.starts).toEqual([{ key: record?.key, port: 0, idleSeconds: IDLE_SECONDS }]);
+    expect(report).toEqual({
+      pageUrl: `http://localhost:${record?.port}/`,
+      songCount: 2,
+      clipCount: 1,
+      isStarted: true,
+      openPageCount: 0,
+      isOpened: true,
+    });
+    expect(session.openedPages).toEqual([report.pageUrl]);
+    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly', songCount: 2 });
+    // The page was not waited for: there was no server before for one to be left from.
+    expect(session.waits).toEqual([]);
+  });
+
+  it('sends the next list to the server that runs: none is started, and an open page is not opened again', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    const page = await openPage(first.pageUrl);
+
+    const second = await showPreview({ ...PREVIEW, name: 'Revised' }, session.options);
+
+    expect(session.starts).toHaveLength(1);
+    expect(second).toEqual({ ...first, isStarted: false, openPageCount: 1, isOpened: false });
+    expect(session.openedPages).toEqual([first.pageUrl]);
+    expect(await readState(session)).toMatchObject({ name: 'Revised', pageCount: 1 });
+    await page.stop();
+  });
+
+  it('opens the page again when the server runs and no page is open on it', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+
+    const second = await showPreview(PREVIEW, session.options);
+
+    expect(second).toMatchObject({ isStarted: false, openPageCount: 0, isOpened: true });
+    expect(session.openedPages).toEqual([first.pageUrl, first.pageUrl]);
+  });
+
+  it('opens nothing when told not to, and says the opener failed when it did', async () => {
+    const quiet = await makeSession({ shouldOpen: false });
+    const failing = await makeSession({ isOpenerWorking: false });
+
+    const unopened = await showPreview(PREVIEW, quiet.options);
+    const failed = await showPreview(PREVIEW, failing.options);
+
+    expect(unopened).toMatchObject({ isStarted: true, isOpened: false });
+    expect(quiet.openedPages).toEqual([]);
+    expect(failed).toMatchObject({ isStarted: true, isOpened: false });
+    expect(failing.openedPages).toHaveLength(1);
+  });
+
+  it('starts a server again when the one on record died, and says so', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    const firstRecord = await readPreviewRecord(session.recordDirectory);
+    await session.servers[0]?.stop();
+
+    const second = await showPreview(PREVIEW, session.options);
+
+    const record = await readPreviewRecord(session.recordDirectory);
+    expect(second).toMatchObject({ isStarted: true, songCount: 2, isOpened: true });
+    expect(session.starts).toHaveLength(2);
+    expect(record?.key).not.toBe(firstRecord?.key);
+    expect(second.pageUrl).toBe(`http://localhost:${record?.port}/`);
+    expect(first.isStarted).toBe(true);
+    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly' });
+  });
+
+  it('gives a page left open the time to find the new server on the old port, and opens no second one', async () => {
+    const port = await findFreePort();
+    const session = await makeSession({ port });
+    const first = await showPreview(PREVIEW, session.options);
+    await session.servers[0]?.stop();
+    // The page left open comes back while the script waits for it.
+    session.handleWait = async () => {
+      session.handleWait = async () => {};
+      session.pages.push(await openPage(first.pageUrl));
+    };
+
+    const second = await showPreview(PREVIEW, session.options);
+
+    expect(second).toEqual({ ...first, isStarted: true, openPageCount: 1, isOpened: false });
+    expect(session.waits).toEqual([500]);
+    expect(session.openedPages).toEqual([first.pageUrl]);
+  });
+
+  it('opens the page when none came back to the new server in time', async () => {
+    const port = await findFreePort();
+    const session = await makeSession({ port });
+    await showPreview(PREVIEW, session.options);
+    await session.servers[0]?.stop();
+
+    const second = await showPreview(PREVIEW, session.options);
+
+    expect(second).toMatchObject({ isStarted: true, openPageCount: 0, isOpened: true });
+    expect(session.waits).toEqual(Array.from({ length: 8 }, () => 500));
+    expect(session.openedPages).toHaveLength(2);
+  });
+
+  it('starts its own when the record names a port where something else answers', async () => {
+    const other = await startOtherServer(0);
+    const session = await makeSession();
+    await writePreviewRecord(session.recordDirectory, { port: other.port, key: makePreviewKey() });
+
+    const report = await showPreview(PREVIEW, session.options);
+
+    const record = await readPreviewRecord(session.recordDirectory);
+    expect(report).toMatchObject({ isStarted: true, isOpened: true });
+    expect(record?.port).not.toBe(other.port);
+    // The key of the record went to what answered there and to nothing else: it opened nothing.
+    expect(other.requests).toEqual(['POST /list']);
+  });
+
+  it('takes the next port when the first is taken by something else', async () => {
+    const other = await startOtherServer(0);
+    const session = await makeSession({ port: other.port });
+
+    const report = await showPreview(PREVIEW, session.options);
+
+    const port = Number(new URL(report.pageUrl).port);
+    expect(report.isStarted).toBe(true);
+    expect(port).toBeGreaterThan(other.port);
+    expect(port).toBeLessThan(other.port + 10);
+    expect(await readPreviewRecord(session.recordDirectory)).toMatchObject({ port });
+  });
+
+  it('says in words when every port it may take is taken by something else', async () => {
+    const port = await takePorts(10);
+    const session = await makeSession({ port });
+
+    await expect(showPreview(PREVIEW, session.options)).rejects.toThrow(
+      `Ports ${port} to ${port + 9} are taken on this machine by something else`,
+    );
+    expect(await readPreviewRecord(session.recordDirectory)).toBeNull();
+    expect(session.openedPages).toEqual([]);
+  });
+
+  it('runs one server when two starts come at once: the second steps aside and uses the first', async () => {
+    const port = await findFreePort();
+    const session = await makeSession({ port });
+
+    const reports = await Promise.all([
+      showPreview(PREVIEW, session.options),
+      showPreview({ ...PREVIEW, name: 'Other' }, session.options),
+    ]);
+
+    expect(session.starts).toHaveLength(2);
+    expect(session.servers).toHaveLength(1);
+    expect(reports.map((report) => report.pageUrl)).toEqual([
+      `http://localhost:${port}/`,
+      `http://localhost:${port}/`,
+    ]);
+    expect(reports.map((report) => report.isStarted).sort()).toEqual([false, true]);
+    expect(await readPreviewRecord(session.recordDirectory)).toMatchObject({ port });
+  });
+
+  it('says what the server says is wrong with a list', async () => {
+    const session = await makeSession();
+    const unreadable = { name: '', songs: [] } as unknown as typeof PREVIEW;
+
+    await expect(showPreview(unreadable, session.options)).rejects.toThrow(
+      'The preview needs a "name"',
+    );
+  });
+
+  it('prints no key: the report holds none', async () => {
+    const session = await makeSession();
+
+    const report = await showPreview(PREVIEW, session.options);
+
+    const record = await readPreviewRecord(session.recordDirectory);
+    expect(JSON.stringify(report)).not.toContain(record?.key);
+    expect(session.openedPages.join()).not.toContain(record?.key);
+  });
+});
+
+describe('runPreviewServer', () => {
+  afterEach(stopEverything);
+
+  it('steps aside only for a server the record vouches for, asking the record a few times', async () => {
+    const other = await startOtherServer(0);
+    const session = await makeSession({ port: other.port });
+    // A record that names the port, with a key what listens there does not take.
+    await writePreviewRecord(session.recordDirectory, { port: other.port, key: makePreviewKey() });
+
+    const ready = await session.options.startServerProcess({
+      key: makePreviewKey(),
+      port: other.port,
+      idleSeconds: IDLE_SECONDS,
+    });
+
+    expect(ready.isRunning).toBe(false);
+    expect(ready.port).toBeGreaterThan(other.port);
+    expect(other.requests).toEqual(['GET /state']);
+  });
+
+  it('stops the server it started when where it is cannot be recorded', async () => {
+    const session = await makeSession();
+    await rm(session.recordDirectory, { recursive: true });
+    const port = await findFreePort();
+
+    await expect(
+      runPreviewServer({
+        start: { key: makePreviewKey(), port, idleSeconds: IDLE_SECONDS },
+        recordDirectory: session.recordDirectory,
+        wait: async () => {},
+      }),
+    ).rejects.toThrow('ENOENT');
+    // The port is free again.
+    const other = await startOtherServer(port);
+    expect(other.port).toBe(port);
+  });
+
+  it('asks for port 8792 first and stops after 30 minutes, unless told otherwise', () => {
+    expect(PREVIEW_PORT).toBe(8792);
+    expect(IDLE_SECONDS).toBe(1800);
+  });
+});
+
+describe('stopPreview', () => {
+  afterEach(stopEverything);
+
+  it('stops the server that runs, and says there was none when there was not', async () => {
+    const session = await makeSession();
+
+    const none = await stopPreview(session.recordDirectory);
+    await showPreview(PREVIEW, session.options);
+    const running = await stopPreview(session.recordDirectory);
+    await session.servers[0]?.stopped;
+    const dead = await stopPreview(session.recordDirectory);
+
+    expect(none).toEqual({ isStopped: false });
+    expect(running).toEqual({ isStopped: true });
+    expect(dead).toEqual({ isStopped: false });
+    expect(await readState(session)).toBeNull();
+  });
+});
+
+describe('openPreviewPage', () => {
+  it('hands the address to the system’s opener as one argument, and says whether it worked', async () => {
+    const calls: unknown[][] = [];
+    const makeRunFile = (error: Error | null) =>
+      ((
+        command: string,
+        args: string[],
+        options: unknown,
+        finish: (error: Error | null) => void,
+      ) => {
+        calls.push([command, args, options]);
+        finish(error);
+      }) as unknown as typeof import('node:child_process').execFile;
+    const pageUrl = 'http://localhost:8792/';
+
+    const isOpenedInSafari = await openPreviewPage(pageUrl, {
+      platform: 'darwin',
+      browser: 'safari',
+      runFile: makeRunFile(null),
+    });
+    const isOpenedByDefault = await openPreviewPage(pageUrl, {
+      platform: 'darwin',
+      browser: 'default',
+      runFile: makeRunFile(null),
+    });
+    const isOpenedElsewhere = await openPreviewPage(pageUrl, {
+      platform: 'linux',
+      browser: 'safari',
+      runFile: makeRunFile(new Error('spawn xdg-open ENOENT')),
+    });
+
+    expect(isOpenedInSafari).toBe(true);
+    expect(isOpenedByDefault).toBe(true);
+    expect(isOpenedElsewhere).toBe(false);
+    expect(calls).toEqual([
+      ['/usr/bin/open', ['-a', 'Safari', pageUrl], { timeout: 15_000 }],
+      ['/usr/bin/open', [pageUrl], { timeout: 15_000 }],
+      ['xdg-open', [pageUrl], { timeout: 15_000 }],
+    ]);
+  });
+});
+
+// ---- Helpers ----
+
+type ShowOptions = Parameters<typeof showPreview>[1];
+type PreviewServer = NonNullable<Awaited<ReturnType<typeof runPreviewServer>>['server']>;
+
+interface Session {
+  recordDirectory: string;
+  options: ShowOptions;
+  // What each server process was started with, and the servers that came to listen.
+  starts: unknown[];
+  servers: PreviewServer[];
+  openedPages: string[];
+  // Every wait the script asked for. Time does not pass: `handleWait` is what happens meanwhile.
+  waits: number[];
+  handleWait: () => Promise<void>;
+  pages: { stop: () => Promise<void> }[];
+}
+
+const CLIP_URL = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/halo.m4a';
+const PREVIEW = readPreview(
+  JSON.stringify({
+    name: 'Sunday, slowly',
+    songs: [
+      {
+        title: 'Halo',
+        artist: 'Beyoncé',
+        match: { id: '1', title: 'Halo', artist: 'Beyoncé', previewUrl: CLIP_URL },
+      },
+      { title: 'Missing', artist: 'Nobody', match: null },
+    ],
+  }),
+);
+
+const sessions: Session[] = [];
+const otherServers: Server[] = [];
+
+// A session whose server processes run inside the test, so the test can stop them and hold time.
+async function makeSession(
+  settings: { port?: number; shouldOpen?: boolean; isOpenerWorking?: boolean } = {},
+): Promise<Session> {
+  const recordDirectory = await realpath(await mkdtemp(join(tmpdir(), 'mezcla-session-test-')));
+  const wait = async (milliseconds: number) => {
+    session.waits.push(milliseconds);
+    await session.handleWait();
+  };
+  const session: Session = {
+    recordDirectory,
+    starts: [],
+    servers: [],
+    openedPages: [],
+    waits: [],
+    handleWait: async () => {},
+    pages: [],
+    options: {
+      recordDirectory,
+      port: settings.port ?? 0,
+      idleSeconds: IDLE_SECONDS,
+      shouldOpen: settings.shouldOpen ?? true,
+      startServerProcess: async (start) => {
+        session.starts.push(start);
+        // A wait of its own: a start that looks for another's record is not the script waiting.
+        const ready = await runPreviewServer({ start, recordDirectory, wait: waitBriefly });
+        if (ready.server !== null) {
+          session.servers.push(ready.server);
+        }
+        return { port: ready.port, isRunning: ready.isRunning };
+      },
+      openPage: async (pageUrl) => {
+        session.openedPages.push(pageUrl);
+        return settings.isOpenerWorking ?? true;
+      },
+      wait,
+    },
+  };
+  sessions.push(session);
+  return session;
+}
+
+// Lets the other start in the same process get to writing its record.
+function waitBriefly(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+async function stopEverything(): Promise<void> {
+  for (const session of sessions.splice(0)) {
+    await Promise.all(session.pages.map((page) => page.stop()));
+    await Promise.all(session.servers.map((server) => server.stop()));
+  }
+  await Promise.all(otherServers.splice(0).map(stopOtherServer));
+}
+
+async function readState(session: Session) {
+  const record = await readPreviewRecord(session.recordDirectory);
+  if (record === null) {
+    return null;
+  }
+  const answer = await requestPreviewServer({
+    ...record,
+    route: 'GET /state',
+    timeoutMilliseconds: 5000,
+  });
+  const hasState = answer !== null && 'state' in answer;
+  return hasState ? answer.state : null;
+}
+
+// A page open on the server: its stream, held until closed.
+async function openPage(pageUrl: string): Promise<{ stop: () => Promise<void> }> {
+  const controller = new AbortController();
+  const response = await fetch(new URL('/events', pageUrl), { signal: controller.signal });
+  const reader = response.body?.getReader();
+  // The server's first line: it counts the page from here on.
+  await reader?.read();
+  return {
+    stop: async () => {
+      controller.abort();
+      await reader?.cancel().catch(() => {});
+    },
+  };
+}
+
+// Something else on a port, on both loopback addresses: it answers 200 to anything and notes it.
+async function startOtherServer(port: number): Promise<{ port: number; requests: string[] }> {
+  const requests: string[] = [];
+  const answer = (request: { method?: string; url?: string }, response: { end: () => void }) => {
+    requests.push(`${request.method} ${request.url}`);
+    response.end();
+  };
+  const server = createServer(answer);
+  otherServers.push(server);
+  const takenPort = await new Promise<number>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => {
+      const address = server.address();
+      const hasPort = typeof address === 'object' && address !== null;
+      resolve(hasPort ? address.port : port);
+    });
+  });
+  const second = createServer(answer);
+  otherServers.push(second);
+  await new Promise<void>((resolve) => {
+    // A machine with no IPv6, or that address taken: the first one is enough to take the port.
+    second.once('error', () => resolve());
+    second.listen(takenPort, '::1', () => resolve());
+  });
+  return { port: takenPort, requests };
+}
+
+function stopOtherServer(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    if (!server.listening) {
+      resolve();
+      return;
+    }
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+}
+
+// A port nothing listens on: taken for a moment and let go.
+async function findFreePort(): Promise<number> {
+  const server = createServer();
+  const port = await new Promise<number>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const hasPort = typeof address === 'object' && address !== null;
+      resolve(hasPort ? address.port : 0);
+    });
+  });
+  await stopOtherServer(server);
+  return port;
+}
+
+// A run of ports, all taken by something else; the first of them.
+async function takePorts(count: number): Promise<number> {
+  for (let turn = 0; turn < 20; turn += 1) {
+    const first = await startOtherServer(0);
+    try {
+      for (let offset = 1; offset < count; offset += 1) {
+        await startOtherServer(first.port + offset);
+      }
+      return first.port;
+    } catch {
+      // One of the run was somebody's already: another run is tried.
+    }
+  }
+  throw new Error('No run of free ports was found.');
+}

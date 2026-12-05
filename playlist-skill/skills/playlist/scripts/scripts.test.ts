@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { readPreviewRecord } from './lib/preview-record.mjs';
 
 // The scripts as a person or Claude runs them, up to the point where they would reach Apple: a
 // config folder made for the test holds no key, so none of them gets that far.
@@ -68,69 +70,127 @@ describe('the scripts, run with no config', () => {
   });
 });
 
-// The one script that needs no config: it writes a page from what it is given.
+// The one script that needs no config: it shows what it is given on a page its own server serves.
+// Each run here is the real thing but for the browser: a server process of its own, on a port
+// the system picks, found again through the record under a temporary folder made for the test.
 describe('preview.mjs', () => {
-  it('writes the page under the temporary folder, prints where, and leaves the config folder alone', async () => {
-    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
-    const temporaryDirectory = await realpath(await mkdtemp(join(tmpdir(), 'mezcla-run-tmp-')));
+  afterEach(async () => {
+    for (const run of previewRuns.splice(0)) {
+      await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
+    }
+  });
 
-    const run = await runScriptFile('preview.mjs', {
-      configDirectory,
-      args: ['--no-open'],
-      input: PREVIEW_INPUT,
-      environment: { TMPDIR: temporaryDirectory },
-    });
+  it('starts the server, sends the list, prints where the page is, and leaves the config folder alone', async () => {
+    const run = await makePreviewRun();
 
-    expect(run.stderr).toBe('');
-    expect(run.exitCode).toBe(0);
-    const report = JSON.parse(run.stdout) as { pagePath: string };
+    const first = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+
+    expect(first.stderr).toBe('');
+    expect(first.exitCode).toBe(0);
+    const report = JSON.parse(first.stdout) as { pageUrl: string };
     expect(report).toEqual({
-      pagePath: report.pagePath,
+      pageUrl: report.pageUrl,
       songCount: 2,
       clipCount: 1,
+      isStarted: true,
+      openPageCount: 0,
       isOpened: false,
     });
-    expect(dirname(dirname(report.pagePath))).toBe(temporaryDirectory);
-    const page = await readFile(report.pagePath, 'utf8');
-    expect(page).toContain('<h1>Sunday, slowly</h1>');
-    expect(page).toContain('Halo &lt;b&gt;');
-    expect(page).toContain(`src="${CLIP_URL}"`);
-    await expect(stat(configDirectory)).rejects.toThrow('ENOENT');
+    expect(report.pageUrl).toMatch(/^http:\/\/localhost:\d+\/$/);
+    // The server outlived the command that started it, and serves the page and the list.
+    const page = await fetch(report.pageUrl);
+    expect(await page.text()).toContain('<script src="/preview.js"></script>');
+    const list = await readFirstList(report.pageUrl);
+    expect(list).toContain('"name":"Sunday, slowly"');
+    expect(list).toContain('"title":"Halo <b>"');
+    expect(list).toContain(`"clipUrl":"${CLIP_URL}"`);
+    await expect(stat(run.configDirectory)).rejects.toThrow('ENOENT');
+    // Where the server is, is on record under the temporary folder, for the user only.
+    const recordDirectory = join(
+      run.temporaryDirectory,
+      (await readdir(run.temporaryDirectory))[0] ?? '',
+    );
+    expect((await stat(recordDirectory)).mode & 0o777).toBe(0o700);
+    expect(await readdir(recordDirectory)).toEqual(['server.json']);
+    const record = await readPreviewRecord(recordDirectory);
+    expect(first.stdout).not.toContain(record?.key);
   });
 
-  it('takes nothing on its command line but --no-open: a path given to it is not opened', async () => {
-    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
-    const temporaryDirectory = await realpath(await mkdtemp(join(tmpdir(), 'mezcla-run-tmp-')));
+  it('sends the next list to the server that runs, and stops it when asked', async () => {
+    const run = await makePreviewRun();
+    const first = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+    const pageUrl = (JSON.parse(first.stdout) as { pageUrl: string }).pageUrl;
 
-    const run = await runScriptFile('preview.mjs', {
-      configDirectory,
-      args: ['--no-open', fileURLToPath(import.meta.url)],
-      input: PREVIEW_INPUT,
-      environment: { TMPDIR: temporaryDirectory },
+    const second = await runScriptFile('preview.mjs', {
+      ...run,
+      input: JSON.stringify({ name: 'Revised', songs: [{ title: 'One', artist: 'Two' }] }),
     });
+    const list = await readFirstList(pageUrl);
+    const stop = await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
+    const again = await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
 
-    expect(run).toEqual({
-      exitCode: 1,
-      stdout: '',
-      stderr: 'preview.mjs takes one option, --no-open: the list goes on standard input.\n',
+    expect(second.stderr).toBe('');
+    expect(JSON.parse(second.stdout)).toEqual({
+      pageUrl,
+      songCount: 1,
+      clipCount: 0,
+      isStarted: false,
+      openPageCount: 0,
+      isOpened: false,
     });
-    expect(await readdir(temporaryDirectory)).toEqual([]);
+    expect(list).toContain('"name":"Revised"');
+    expect(stop).toEqual({ exitCode: 0, stdout: '{\n  "isStopped": true\n}\n', stderr: '' });
+    expect(again).toEqual({ exitCode: 0, stdout: '{\n  "isStopped": false\n}\n', stderr: '' });
+    await expect(fetch(pageUrl)).rejects.toThrow();
   });
 
-  it('checks its input with no stack', async () => {
-    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
+  it('starts the server again after it stopped, and says so', async () => {
+    const run = await makePreviewRun();
+    await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+    await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
 
-    const run = await runScriptFile('preview.mjs', {
-      configDirectory,
-      args: ['--no-open'],
+    const next = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+
+    expect(next.stderr).toBe('');
+    expect(JSON.parse(next.stdout)).toMatchObject({ isStarted: true, songCount: 2 });
+  });
+
+  it('takes nothing on its command line but its options: a path given to it is not opened', async () => {
+    const run = await makePreviewRun();
+    const usage =
+      'preview.mjs takes --no-open, --stop, --port <n> and --idle-seconds <n>: the list goes on standard input.\n';
+    const refused = [
+      ['--no-open', fileURLToPath(import.meta.url)],
+      ['--port'],
+      ['--port', '70000'],
+      ['--port', '-1'],
+      ['--idle-seconds', '0'],
+      ['--idle-seconds', '1e3'],
+      ['--open'],
+    ];
+
+    for (const args of refused) {
+      const result = await runScriptFile('preview.mjs', { ...run, args, input: PREVIEW_INPUT });
+      expect([args, result]).toEqual([args, { exitCode: 1, stdout: '', stderr: usage }]);
+    }
+    expect(await readdir(run.temporaryDirectory)).toEqual([]);
+  });
+
+  it('checks its input with no stack, and starts no server for a list it cannot read', async () => {
+    const run = await makePreviewRun();
+
+    const result = await runScriptFile('preview.mjs', {
+      ...run,
       input: '{ "name": "List", "songs": [] }',
     });
+    const stop = await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
 
-    expect(run).toEqual({
+    expect(result).toEqual({
       exitCode: 1,
       stdout: '',
       stderr: 'Give 1 to 300 "songs", each as search.mjs printed it.\n',
     });
+    expect(JSON.parse(stop.stdout)).toEqual({ isStopped: false });
   });
 
   it('refuses a temporary folder inside the config folder, and writes nothing there', async () => {
@@ -140,7 +200,7 @@ describe('preview.mjs', () => {
 
     const run = await runScriptFile('preview.mjs', {
       configDirectory,
-      args: ['--no-open'],
+      args: ['--no-open', '--port', '0'],
       input: PREVIEW_INPUT,
       environment: { TMPDIR: temporaryDirectory },
     });
@@ -150,6 +210,25 @@ describe('preview.mjs', () => {
     expect(run.stderr).toContain('Set TMPDIR to another folder');
     expect(await readdir(temporaryDirectory)).toEqual([]);
     expect(await readdir(configDirectory)).toEqual(['tmp']);
+  });
+});
+
+// The server's own process: preview.mjs starts it, with the key on its standard input.
+describe('preview-server.mjs', () => {
+  it('is not run by hand: without what preview.mjs gives it, it says so in one line and ends', async () => {
+    const run = await makePreviewRun();
+
+    const byHand = await runScriptFile('preview-server.mjs', { ...run, args: [], input: '' });
+    const withPath = await runScriptFile('preview-server.mjs', {
+      ...run,
+      args: [fileURLToPath(import.meta.url)],
+      input: '{ "key": "short", "port": 0, "idleSeconds": 5 }',
+    });
+
+    const problem = '{"problem":"preview-server.mjs is started by preview.mjs, not by hand."}\n';
+    expect(byHand).toEqual({ exitCode: 1, stdout: problem, stderr: '' });
+    expect(withPath).toEqual({ exitCode: 1, stdout: problem, stderr: '' });
+    expect(await readdir(run.temporaryDirectory)).toEqual([]);
   });
 });
 
@@ -168,6 +247,49 @@ const PREVIEW_INPUT = JSON.stringify({
     { title: 'Missing', artist: 'Nobody', match: null },
   ],
 });
+
+interface PreviewRun {
+  configDirectory: string;
+  temporaryDirectory: string;
+  args: string[];
+  environment: Record<string, string>;
+}
+
+// Every run that may have left a server: each is stopped when its test ends.
+const previewRuns: PreviewRun[] = [];
+
+// What a preview.mjs run takes to be on its own: a config folder that is never made, and a
+// temporary folder for its record. No browser, and any free port.
+async function makePreviewRun(): Promise<PreviewRun> {
+  const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
+  const temporaryDirectory = await realpath(await mkdtemp(join(tmpdir(), 'mezcla-run-tmp-')));
+  const run = {
+    configDirectory,
+    temporaryDirectory,
+    args: ['--no-open', '--port', '0'],
+    environment: { TMPDIR: temporaryDirectory },
+  };
+  previewRuns.push(run);
+  return run;
+}
+
+// The list a page gets when it opens: the first event of the server's stream.
+async function readFirstList(pageUrl: string): Promise<string> {
+  const controller = new AbortController();
+  const response = await fetch(new URL('/events', pageUrl), { signal: controller.signal });
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+  while (reader !== undefined && !/event: list\n.*\n\n/.test(text)) {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      break;
+    }
+    text += chunk.value;
+  }
+  controller.abort();
+  await reader?.cancel().catch(() => {});
+  return text;
+}
 
 interface ScriptRun {
   exitCode: number | string | null;

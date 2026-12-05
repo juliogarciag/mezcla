@@ -11,6 +11,7 @@ import {
   readConfig,
   readPrivateKey,
   writeSetupFiles,
+  readPreviewBrowser,
 } from './config.mjs';
 
 describe('getConfigDirectory', () => {
@@ -150,6 +151,49 @@ describe('readConfig', () => {
 
     expect(failure.message).toContain('cannot be read');
     expect(failure.message).not.toContain('SECRETTEAM');
+  });
+});
+
+describe('readPreviewBrowser', () => {
+  it('is Safari unless the config says the default browser, with the template uncommented', async () => {
+    const configDirectory = join(await makeDirectory(), 'mezcla');
+    const files = await writeSetupFiles(configDirectory);
+    const template = await readFile(files.configPath, 'utf8');
+
+    const untouched = await readPreviewBrowser(configDirectory);
+    await writeFile(
+      files.configPath,
+      template.replace('// , "previewBrowser": "default"', ', "previewBrowser": "default"'),
+    );
+    const chosen = await readPreviewBrowser(configDirectory);
+
+    expect(template).toContain('// , "previewBrowser": "default"');
+    expect(untouched).toBe('safari');
+    expect(chosen).toBe('default');
+  });
+
+  it('is Safari, with no failure and nothing written, when there is no config or it cannot be read', async () => {
+    const missing = join(await makeDirectory(), 'mezcla');
+    const configDirectory = await makeDirectory();
+    const unreadable = ['{ "previewBrowser": ', 'null', '[]', '{ "previewBrowser": "chrome" }'];
+    unreadable.push('{ "previewBrowser": ["default"] }');
+
+    expect(await readPreviewBrowser(missing)).toBe('safari');
+    await expect(stat(missing)).rejects.toThrow('ENOENT');
+    for (const text of unreadable) {
+      await writeFile(getConfigPath(configDirectory), text);
+      expect(await readPreviewBrowser(configDirectory)).toBe('safari');
+    }
+  });
+
+  it('does not open the key file', async () => {
+    const configDirectory = await makeDirectory();
+    await writeFile(
+      getConfigPath(configDirectory),
+      '{ "privateKeyPath": "nowhere/key.p8", "previewBrowser": "default" }',
+    );
+
+    expect(await readPreviewBrowser(configDirectory)).toBe('default');
   });
 });
 

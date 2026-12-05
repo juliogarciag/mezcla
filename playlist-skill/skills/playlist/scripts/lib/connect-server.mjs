@@ -1,7 +1,14 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 
+import {
+  isOwnHost,
+  isSameText,
+  PortTakenError,
+  readBody,
+  sendText,
+  startLoopbackServer,
+} from './loopback.mjs';
 import { isUserToken } from './user-token.mjs';
 
 /**
@@ -14,9 +21,6 @@ const PAGE_DIRECTORY = new URL('../page/', import.meta.url);
 // A sign-in's token is a few hundred bytes. More than this is not one.
 const BODY_MAX_BYTES = 16 * 1024;
 const PROBLEM_MAX_LENGTH = 500;
-// `localhost` is both of these, and a browser may try either first: the server takes both, so no
-// other process can answer on the one it left.
-const LOOPBACK_ADDRESSES = ['127.0.0.1', '::1'];
 
 /**
  * @typedef {object} ConnectServer
@@ -60,8 +64,8 @@ export async function startConnectServer(options) {
    */
   async function answerRequest(request, response) {
     // A page of another site, or a name that only resolves to this machine, is not this page.
-    const isOwnHost = request.headers.host === new URL(origin).host;
-    if (!isOwnHost) {
+    const isForThisServer = isOwnHost(request, origin);
+    if (!isForThisServer) {
       sendText(response, 403, 'Forbidden');
       return;
     }
@@ -108,81 +112,21 @@ export async function startConnectServer(options) {
     finishSignIn();
   }
 
-  const servers = LOOPBACK_ADDRESSES.map(() =>
-    createServer((request, response) => {
-      // A request that breaks off, or anything else that fails, ends that request and no more.
-      answerRequest(request, response).catch(() => {
-        if (!response.headersSent) {
-          sendText(response, 500, 'The script could not take this');
-        }
-        response.end();
-      });
-    }),
-  );
-  const port = await startListening(servers[0], { port: options.port, address: '127.0.0.1' });
+  let server;
   try {
-    await startListening(servers[1], { port, address: '::1' });
+    server = await startLoopbackServer(options.port, answerRequest);
   } catch (error) {
-    // A machine with no IPv6 has no second address for anyone to take.
-    const hasCode = error instanceof Error && 'code' in error;
-    const code = hasCode ? error.code : '';
-    const isUnavailable = code === 'EADDRNOTAVAIL' || code === 'EAFNOSUPPORT';
-    if (!isUnavailable) {
-      await stopServers(servers);
-      throw error;
-    }
-  }
-  // `localhost`, not the address: a name is what Apple's sign-in is most likely to accept.
-  origin = `http://localhost:${port}`;
-
-  return { url: `${origin}/`, signedIn, stop: () => stopServers(servers) };
-}
-
-/**
- * Listens on one loopback address and returns the port. Throws in words when the port is taken.
- * @param {import('node:http').Server | undefined} server
- * @param {{ port: number, address: string }} target
- * @returns {Promise<number>}
- */
-function startListening(server, target) {
-  return new Promise((resolve, reject) => {
-    if (server === undefined) {
-      reject(new Error('No server to start.'));
-      return;
-    }
-    server.once('error', (error) => {
-      const isTaken = 'code' in error && error.code === 'EADDRINUSE';
-      reject(
-        isTaken
-          ? new Error(
-              `Port ${target.port} is taken on this machine: another connect.mjs may still be waiting. Stop it, or pass --port <n>.`,
-            )
-          : error,
+    if (error instanceof PortTakenError) {
+      throw new Error(
+        `Port ${options.port} is taken on this machine: another connect.mjs may still be waiting. Stop it, or pass --port <n>.`,
+        { cause: error },
       );
-    });
-    server.listen(target.port, target.address, () => {
-      const address = server.address();
-      const hasPort = typeof address === 'object' && address !== null;
-      resolve(hasPort ? address.port : target.port);
-    });
-  });
-}
+    }
+    throw error;
+  }
+  origin = server.origin;
 
-/** @param {import('node:http').Server[]} servers */
-async function stopServers(servers) {
-  await Promise.all(
-    servers.map(
-      (server) =>
-        new Promise((resolve) => {
-          if (!server.listening) {
-            resolve(undefined);
-            return;
-          }
-          server.close(() => resolve(undefined));
-          server.closeAllConnections();
-        }),
-    ),
-  );
+  return { url: `${origin}/`, signedIn, stop: server.stop };
 }
 
 /**
@@ -198,33 +142,19 @@ async function readMessage(request, expected) {
     request.resume();
     return null;
   }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > BODY_MAX_BYTES) {
-      return null;
-    }
-    chunks.push(chunk);
+  const body = await readBody(request, BODY_MAX_BYTES);
+  if (body === null) {
+    return null;
   }
   let message;
   try {
-    message = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    message = JSON.parse(body);
   } catch {
     return null;
   }
   const isObject = typeof message === 'object' && message !== null;
   const hasState = isObject && isSameText(message.state, expected.state);
   return hasState ? message : null;
-}
-
-/**
- * @param {unknown} value
- * @param {string} expected
- */
-function isSameText(value, expected) {
-  const isSameLength = typeof value === 'string' && value.length === expected.length;
-  return isSameLength && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
 }
 
 /**
@@ -256,15 +186,5 @@ function sendFile(response, contentType, body) {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
   });
-  response.end(body);
-}
-
-/**
- * @param {import('node:http').ServerResponse} response
- * @param {number} status
- * @param {string} body
- */
-function sendText(response, status, body) {
-  response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
   response.end(body);
 }

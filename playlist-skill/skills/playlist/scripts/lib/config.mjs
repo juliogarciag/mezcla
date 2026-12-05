@@ -31,6 +31,10 @@ const CONFIG_TEMPLATE = `// Mezcla: your own Apple Music key. Three things to pa
   //
   //    To keep the key somewhere else, say where and leave that file empty:
   // , "privateKeyPath": "~/keys/AuthKey_XXXXXXXXXX.p8"
+
+  // Optional. The page to listen to a list on opens in Safari, which plays Apple's clips. To
+  // open it in your default browser instead:
+  // , "previewBrowser": "default"
 }
 `;
 // Apple's Team IDs and Key IDs are ten capitals and digits.
@@ -114,6 +118,25 @@ export async function readConfig(configDirectory) {
       ? buildAbsolutePath(config.privateKeyPath, configDirectory)
       : getPrivateKeyPath(configDirectory),
   };
+}
+
+/**
+ * Which browser the preview page opens in: Safari unless the config says `"previewBrowser":
+ * "default"`. It never throws and writes nothing: with no config, or one that cannot be read
+ * yet, the page still opens, in Safari. Nothing else of the config is looked at, and the key
+ * is not opened.
+ * @param {string} configDirectory
+ * @returns {Promise<'safari' | 'default'>}
+ */
+export async function readPreviewBrowser(configDirectory) {
+  let config;
+  try {
+    const text = await readFile(getConfigPath(configDirectory), 'utf8');
+    config = JSON.parse(removeComments(text.replace(/^\uFEFF/, '')));
+  } catch {
+    return 'safari';
+  }
+  return config?.previewBrowser === 'default' ? 'default' : 'safari';
 }
 
 /**

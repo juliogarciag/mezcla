@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mezcla preview</title>
+    <link rel="stylesheet" href="/preview.css" />
+  </head>
+  <body>
+    <header>
+      <p class="eyebrow">Mezcla preview</p>
+      <h1 id="name">Waiting for a list</h1>
+      <p class="summary" id="summary"></p>
+      <p class="note">
+        Nothing is saved yet, and this page sends nothing back: say in the conversation what to
+        change, and the list here follows.
+      </p>
+      <p class="connection" id="connection" role="status"></p>
+    </header>
+    <ol id="songs" role="list"></ol>
+    <noscript><p class="note">This page needs its script to show the list.</p></noscript>
+    <script src="/preview.js"></script>
+  </body>
+</html>

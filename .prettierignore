@@ -1,10 +1,7 @@
-# Formatted: the source, the root config files, the verification template.
+# Formatted: the skill's scripts and tests, the root config files.
 # Not formatted: prose (its line breaks are the author's) and generated files.
 *.md
 pnpm-lock.yaml
-dist/
 .worktrees/
 .claude/
 .scratch/
-.wrangler/
-tools/**/proof/

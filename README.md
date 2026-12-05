@@ -35,6 +35,39 @@ mkdir -p ~/.claude/skills
 ln -s "$PWD/playlist-skill/skills/playlist" ~/.claude/skills/playlist
 ```
 
+## Set up
+
+Apple lets a program use Apple Music only with a developer key, and the skill has none of its own: it uses yours. Setting up is three steps: getting a key from Apple, giving it to the skill, and signing in to your Apple Music account. You do them once.
+
+### 1. Get a key from Apple
+
+This needs an [Apple Developer Program](https://developer.apple.com/programs/) membership, which is paid by the year. Signed in at [developer.apple.com/account](https://developer.apple.com/account), find or make three things:
+
+- **Your Team ID**, which says whose membership it is: 10 capitals and digits, under "Membership details".
+- **A key with "Media Services (MusicKit)" enabled**, which is what lets a program talk to Apple Music. Create one under "Certificates, IDs & Profiles" > "Keys". Apple gives you a file named `AuthKey_<Key ID>.p8` to download, and lets you download it only once: keep it somewhere safe.
+- **The Key ID** of that key: 10 capitals and digits, shown next to the key and in the file's name.
+
+### 2. Give the key to the skill
+
+Ask Claude Code for a playlist. The first time, it proposes a list, cannot look the songs up yet, and tells you it created two files that only you can read:
+
+- `~/.config/mezcla/config.jsonc`: open it in a text editor and paste your Team ID and your Key ID where it says to. Its comments repeat where to find them.
+- `~/.config/mezcla/private-key.p8`: an empty file. Open the `.p8` file you downloaded in a text editor and paste all of it here, the `BEGIN` and `END` lines included.
+
+Tell Claude when both are filled in.
+
+### 3. Sign in to Apple Music
+
+The key says which developer is asking; the sign-in says whose library the playlist goes into. Claude gives you a command to run in your own terminal. Safari opens a page on `localhost`: click "Connect Apple Music" and sign in with the Apple Account that has your Apple Music subscription. The sign-in is stored in `~/.config/mezcla/user-token.json`, and Claude can now look songs up and save the playlist.
+
+A sign-in lasts until Apple ends it, and Apple does not say how long that is. When Apple refuses the stored sign-in, the skill says so and gives you the command again.
+
+### What Claude sees of this
+
+The skill tells Claude never to read those three files; only the scripts do. That is an instruction, not a lock: the files are yours and Claude Code runs as you.
+
+With a checkout of this repository you can do steps 2 and 3 before the first session by running `node playlist-skill/skills/playlist/scripts/connect.mjs` twice: the first run creates the two files, the second opens the sign-in.
+
 ## Update
 
 The plugin has no version number: its version is the commit it was installed at, so every change merged here is a new version. To get the latest:
@@ -49,17 +82,6 @@ The first command fetches this repository's marketplace file as it is now, the s
 Claude Code does not update this plugin by itself unless you turn that on: in a session, `/plugin`, the Marketplaces tab, `mezcla`, auto-update.
 
 An install made as a personal skill is the checkout itself: `git pull` in it.
-
-## Set up, once
-
-Ask Claude Code for a playlist. The first time, it proposes a list, fails to look it up, and tells you what is missing:
-
-1. It creates `~/.config/mezcla/config.jsonc` and `~/.config/mezcla/private-key.p8`, both readable by you only. Paste your Team ID and Key ID into the first (its comments say where to find them) and the contents of your `.p8` file into the second.
-2. It gives you a `node .../connect.mjs` command to run in your own terminal. Safari opens a page on `localhost`; click "Connect Apple Music" and sign in. The sign-in is stored in `~/.config/mezcla/user-token.json`.
-
-The skill tells Claude never to read those three files; only the scripts do. That is an instruction, not a lock: the files are yours and Claude Code runs as you. With a checkout you can run both steps yourself before the first session: `node playlist-skill/skills/playlist/scripts/connect.mjs`, twice.
-
-A sign-in lasts until Apple ends it, and Apple does not say how long that is. When Apple refuses the stored sign-in, the skill says so and gives you the `connect.mjs` command again.
 
 ## Use
 

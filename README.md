@@ -6,7 +6,7 @@ A Claude Code skill that builds a playlist with you in conversation and saves it
 
 - [Claude Code](https://claude.com/claude-code).
 - Node 20 or later. The skill installs nothing.
-- macOS with Safari, for the one-time sign-in and, unless you choose another browser, for the page songs are listened to on.
+- macOS with Safari, for the one-time sign-in and, outside the Claude desktop app and unless you choose another browser, for the page songs are listened to on.
 - An Apple Music subscription, with Sync Library turned on.
 - Your own Apple Developer Program membership, with a key that has Media Services (MusicKit) enabled: its Team ID, its Key ID and its `.p8` file.
 
@@ -52,7 +52,7 @@ To hear the list before it is saved, Claude opens a preview page once the list i
 
 The page is served from your own machine. The first time, a script starts a small server in the background on `http://localhost:8792/`; it listens on loopback only, takes a list only from the skill's own script, holds none of your keys, and stops by itself 30 minutes after the last change. The next change starts it again, and a page left open finds it. Starting it and sending it lists is pre-approved, like the search, so Claude does both without asking. The page loads nothing but Apple's clips and covers and sends nothing back.
 
-The page opens in Safari, because Apple's clips do not play in every browser. To have it open in your default browser instead, add `"previewBrowser": "default"` to `~/.config/mezcla/config.jsonc`; a card says so when the browser could not play its clip. Apple does not say how long a clip's address keeps working, so a list picked up another day is matched again.
+In the Claude desktop app, Claude opens the page in the app's own browser pane, next to the conversation. In a terminal session the script opens it in Safari, because Apple's clips do not play in every browser; to have it open in your default browser instead, add `"previewBrowser": "default"` to `~/.config/mezcla/config.jsonc`; a card says so when the browser could not play its clip. Apple does not say how long a clip's address keeps working, so a list picked up another day is matched again.
 
 The save is the one step the skill does not pre-approve, so Claude Code asks you before it runs, unless your own permission settings already allow it.
 

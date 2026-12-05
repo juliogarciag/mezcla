@@ -30,7 +30,7 @@ You pick the songs and revise them with the user. The scripts in `${CLAUDE_SKILL
    - a match whose title or album says live, karaoke, re-recorded, remastered or "tribute" when the original was meant.
 
    `alternatives` often holds the right version: use it, with its `id` and its links, without searching again.
-5. **Let them listen.** Show the matched list once, numbered, one line a song, as the catalog spells it: `3. Björk — Hyperballad`, with "no clip" where `previewUrl` is `null` and "no match" for a song the catalog does not have. Then put the list on the preview page (see *Preview*) without waiting to be asked, and say in one line that it is open in their browser: one card a song, each with a play button. If the user says they do not want the page, stop sending lists to it.
+5. **Let them listen.** Show the matched list once, numbered, one line a song, as the catalog spells it: `3. Björk — Hyperballad`, with "no clip" where `previewUrl` is `null` and "no match" for a song the catalog does not have. Then put the list on the preview page (see *Preview*) without waiting to be asked, and say in one line where it is open: one card a song, each with a play button. If the user says they do not want the page, stop sending lists to it.
 6. **Revise in conversation.** Swap, add, remove and reorder as the user asks. Search only the songs that are new; keep the matches you already have, addresses included. After a revision send the whole revised list to the page again (it changes in place, and a clip that is playing goes on when its song is still there), and show in the conversation only the lines that changed. The page sends nothing back: what they heard and want changed, they tell you here.
 7. **Save on a yes** (see *Save*), then say the playlist's name, how many songs were sent, and that it is in the `mezcla` folder of their library. It can take a minute to show up in the Music app. Once they are done with the list, stop the page's server (see *Preview*).
 
@@ -92,17 +92,22 @@ The page is served by a small server on this machine (`http://localhost:8792/`, 
 
 - `clipCount` is how many songs have a clip to play.
 - `isStarted` is whether this run had to start the server. It stops by itself 30 minutes after the last list, and the next run starts it again: when that happens after the first run, say in a few words that the page's server had stopped and is back. A page left open finds it again by itself.
-- `openPageCount` is how many pages were already open and got the list. When it is 0 the script opens the page, in Safari on a Mac, and `isOpened` says whether that worked. When `isOpened` is false and `openPageCount` is 0, give the user `pageUrl` to open in Safari themselves.
+- `openPageCount` is how many pages were already open and got the list. When it is 0, no page is showing the list and one has to be opened; `isOpened` says whether the script opened one.
+
+**Where the page opens.** Look at the tools this session has:
+
+- **In the Claude desktop app, with its built-in browser pane** (tools named `mcp__Claude_Browser__*`): the page opens there, and you open it. Run `preview.mjs` with `--no-open` every time, and when `openPageCount` is 0, open `pageUrl` in the pane with those tools. `pageUrl` is `http://localhost:<port>/`, as the script printed it: open that address and no other. When the pane's tools refuse or fail, run the script once more without `--no-open`.
+- **Anywhere else** (a terminal session, or no such tools): run it without `--no-open`, and the script opens the page itself when none is open, in Safari on a Mac. When `isOpened` is false and `openPageCount` is 0, give the user `pageUrl` to open in Safari themselves.
 
 The first time, tell the user the page is open and how many songs have a clip; after a revision, that the page has changed. Each card has the song's cover as its play button, which pauses and resumes, shows how far the clip has played, and stops whichever other clip was playing. A card says so in words when a song has no match or no clip, when its match is spelled another way than what was asked for, and when the browser could not play the clip: Apple's clips play in Safari and not in every other browser.
 
-Two options, and nothing else, go on its command line. `--no-open` sends the list and opens nothing: use it when the user has said they do not want the page opened for them. `--stop` takes no input and stops the server; the page stays as it is and its clips still play:
+Two options, and nothing else, go on its command line. `--no-open` sends the list and has the script open nothing: use it when you open the page in the app's browser pane, and when the user has said they do not want the page opened for them. `--stop` takes no input and stops the server; the page stays as it is and its clips still play:
 
 ```bash
 node ${CLAUDE_SKILL_DIR}/scripts/preview.mjs --stop
 ```
 
-The script asks Apple nothing and reads neither the key nor the sign-in, so it works before the user has signed in again and it never fails for a key. Of `config.jsonc` it reads one setting, `"previewBrowser": "default"`, with which the user has the page open in their default browser instead of Safari; tell them about it when they ask for another browser, and let them edit the file. It keeps only addresses that are `https` on Apple's hosts for clips, covers and song pages: any other is dropped and its song shown without it. An address you miscopied may still pass and play nothing, so copy them whole. The clips are Apple's and public; how long an address keeps working Apple does not say, so a list picked up another day is searched again.
+The script asks Apple nothing and reads neither the key nor the sign-in, so it works before the user has signed in again and it never fails for a key. Of `config.jsonc` it reads one setting, `"previewBrowser": "default"`, with which the script opens the page in the user's default browser instead of Safari; tell them about it when they ask for another browser, and let them edit the file. It keeps only addresses that are `https` on Apple's hosts for clips, covers and song pages: any other is dropped and its song shown without it. An address you miscopied may still pass and play nothing, so copy them whole. The clips are Apple's and public; how long an address keeps working Apple does not say, so a list picked up another day is searched again.
 
 ## Save
 

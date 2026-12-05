@@ -1,7 +1,3 @@
-Lockfile is up to date, resolution step is skipped
-Already up to date
-
-Done in 301ms using pnpm v10.9.0
 
 > mezcla@0.0.0 check /Users/julio/dev/projects/mezcla/.worktrees/24-honorable-mentions-swap-dialog
 > pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm knip
@@ -15,9 +11,9 @@ Done in 301ms using pnpm v10.9.0
 
 
  Test Files  16 passed (16)
-      Tests  342 passed (342)
-   Start at  14:22:43
-   Duration  4.65s (tests 94%, import 4%, transform 2%, worker 1%)
+      Tests  346 passed (346)
+   Start at  18:58:09
+   Duration  4.71s (tests 92%, import 4%, transform 2%, worker 1%)
 
 
 > mezcla@0.0.0 typecheck /Users/julio/dev/projects/mezcla/.worktrees/24-honorable-mentions-swap-dialog

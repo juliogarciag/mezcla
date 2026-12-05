@@ -1,0 +1,39 @@
+Lockfile is up to date, resolution step is skipped
+Already up to date
+
+Done in 321ms using pnpm v10.9.0
+
+> mezcla@0.0.0 check /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app
+> pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm knip
+
+
+> mezcla@0.0.0 test /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app
+> vitest run
+
+
+ RUN  v5.1.2 /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app
+
+
+ Test Files  9 passed (9)
+      Tests  90 passed (90)
+   Start at  22:24:42
+   Duration  498ms (tests 65%, import 16%, transform 13%, worker 5%)
+
+
+> mezcla@0.0.0 typecheck /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app
+> tsc --noEmit
+
+
+> mezcla@0.0.0 lint /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app
+> eslint .
+
+
+> mezcla@0.0.0 format:check /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app
+> prettier --check .
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> mezcla@0.0.0 knip /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app
+> knip
+

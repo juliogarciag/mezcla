@@ -1,0 +1,6 @@
+PASS pnpm install --frozen-lockfile && pnpm check
+PASS no tracked file outside docs/decisions names anything removed
+PASS every file named in AGENTS.md and the READMEs is tracked
+PASS claude plugin validate . (marketplace)
+PASS claude plugin validate playlist-skill
+PASS marketplace resolves ./playlist-skill and the README installs mezcla@mezcla

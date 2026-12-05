@@ -1,0 +1,3 @@
+Validating marketplace manifest: /Users/julio/dev/projects/mezcla/.worktrees/13-remove-web-app/.claude-plugin/marketplace.json
+
+✔ Validation passed

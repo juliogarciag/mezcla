@@ -15,7 +15,7 @@ Size: <Small | Medium | Large> (<one-line reason>)
 
 ## Proof
 
-<!-- What was verified against the real app and what each check proves, how many checks ran and how many passed, and the screenshots inline, linked by commit SHA from the ticket's `proof/` branch: `![what it shows](https://github.com/<owner>/<repo>/blob/<sha>/<file>.png?raw=true)`. Then what was not verified. -->
+<!-- What was verified and what each check proves, how many checks ran and how many passed, and the output or screenshots, linked by commit SHA from the ticket's `proof/` branch: `![what it shows](https://github.com/<owner>/<repo>/blob/<sha>/<file>.png?raw=true)`. Then what the owner ran against real Apple, and what was not verified. No secret in any of it. -->
 
 ## Reviews
 
@@ -23,7 +23,7 @@ Size: <Small | Medium | Large> (<one-line reason>)
 
 ## Try it
 
-<!-- The URL of the dev server left running and the exact `PORT=<n> pnpm dev` line that restarts it, or the other command that runs the change. -->
+<!-- The command that loads the skill from the worktree (`claude --plugin-dir <worktree>/playlist-skill`), or the other command that runs the change, and what the owner has to run against real Apple. -->
 
 ## Not in this PR
 

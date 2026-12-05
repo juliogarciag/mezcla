@@ -3,14 +3,11 @@
     "target": "ES2024",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    // DOM gives the Fetch API types (Request, Response) the server code is written against, and
-    // the element types remix/component and the browser code need. Cloudflare's types are imported
-    // by name from @cloudflare/workers-types, never added here: as globals they collide with DOM.
-    "lib": ["ES2024", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx",
-    "jsxImportSource": "remix/component",
+    // DOM gives the tests the Fetch API and WebCrypto type names they are written against
+    // (RequestInfo, CryptoKeyPair), which Node has as values but @types/node does not all name.
+    "lib": ["ES2024", "DOM"],
     "allowImportingTsExtensions": true,
-    // The build tools are plain JavaScript that Node runs as it is; a test imports one of them.
+    // The skill's scripts are plain JavaScript that Node runs as it is; their tests import them.
     "allowJs": true,
     "types": ["node"],
     "strict": true,
@@ -23,13 +20,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": [
-    "app",
-    "tools",
-    "playlist-skill",
-    "worker.ts",
-    "worker.test.ts",
-    "eslint.config.js",
-    "vitest.config.ts"
-  ]
+  "include": ["playlist-skill", "eslint.config.js", "vitest.config.ts"]
 }

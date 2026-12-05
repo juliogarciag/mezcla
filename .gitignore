@@ -1,19 +1,10 @@
 node_modules/
-dist/
 .worktrees/
 *.log
 .DS_Store
 .env
 .env.*
 !.env.example
-
-# proof written when the template is run in place; a ticket's proof goes to its proof/ branch
-/tools/verification-template/proof/
-
-# Wrangler's local state (the local D1 database lives here) and local secrets
-.wrangler/
-.dev.vars*
-!.dev.vars.example
 
 # A ticket's verification scripts and their output: working files, never part of a change
 .scratch/

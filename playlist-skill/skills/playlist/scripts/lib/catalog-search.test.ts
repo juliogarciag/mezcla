@@ -41,6 +41,9 @@ describe('searchSongs', () => {
         artist: 'Artist',
         album: 'Album',
         releaseDate: '2001-01-01',
+        previewUrl: null,
+        songUrl: null,
+        artworkUrl: null,
       },
       isTitleMatch: true,
       isArtistMatch: true,
@@ -233,6 +236,48 @@ describe('searchSongs', () => {
   });
 });
 
+describe('what a match carries to listen to it', () => {
+  it('gives the clip, the page and the cover of a song, the cover as a square of 200', async () => {
+    const apple = makeAppleStub(() =>
+      answerAttributes({
+        previews: [{ url: 'https://audio-ssl.itunes.apple.com/itunes-assets/a/clip.m4a' }],
+        url: 'https://music.apple.com/pe/album/halo/1?i=2',
+        artwork: { url: 'https://is1-ssl.mzstatic.com/image/thumb/a/cover.jpg/{w}x{h}bb.{f}' },
+      }),
+    );
+
+    const [result] = await searchSongs(apple.session, 'pe', [{ title: 'Halo', artist: 'Beyoncé' }]);
+
+    expect(result?.match).toMatchObject({
+      previewUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/a/clip.m4a',
+      songUrl: 'https://music.apple.com/pe/album/halo/1?i=2',
+      artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/a/cover.jpg/200x200bb.jpg',
+    });
+  });
+
+  it('gives null for each one Apple does not give', async () => {
+    const apple = makeAppleStub(() => answerAttributes({ previews: [], artwork: {} }));
+
+    const [result] = await searchSongs(apple.session, 'pe', [{ title: 'Halo', artist: 'Beyoncé' }]);
+
+    expect(result?.match).toMatchObject({ previewUrl: null, songUrl: null, artworkUrl: null });
+  });
+
+  it('gives null for an address that is not https on one of Apple\u2019s hosts', async () => {
+    const apple = makeAppleStub(() =>
+      answerAttributes({
+        previews: [{ url: 'http://audio-ssl.itunes.apple.com/clip.m4a' }],
+        url: 'https://music.apple.com.example.org/song',
+        artwork: { url: 'javascript:alert(1)//{w}x{h}' },
+      }),
+    );
+
+    const [result] = await searchSongs(apple.session, 'pe', [{ title: 'Halo', artist: 'Beyoncé' }]);
+
+    expect(result?.match).toMatchObject({ previewUrl: null, songUrl: null, artworkUrl: null });
+  });
+});
+
 describe('buildSearchReport', () => {
   it('reports the storefront and the counts, with alternatives only for a match in doubt', async () => {
     const apple = makeAppleStub((request) => {
@@ -282,6 +327,12 @@ function answerSongs(songs: string[][]): Response {
     id: song[0],
     attributes: { name: song[1], artistName: song[2] },
   }));
+  return Response.json({ results: { songs: { data } } });
+}
+
+// One song, "Halo" by Beyoncé, with whatever else a test gives it.
+function answerAttributes(attributes: Record<string, unknown>): Response {
+  const data = [{ id: '1', attributes: { name: 'Halo', artistName: 'Beyoncé', ...attributes } }];
   return Response.json({ results: { songs: { data } } });
 }
 

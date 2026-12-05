@@ -1,4 +1,5 @@
 import { AppleMusicError, fetchStorefront, requestAppleMusic } from './apple-music-api.mjs';
+import { findAppleUrl, findArtworkUrl } from './apple-url.mjs';
 
 /**
  * Looks songs up in Apple's catalog. Claude picks songs by title and artist; the catalog knows
@@ -25,6 +26,11 @@ const TITLE_QUALIFIER = /\([^)]*\)|\[[^\]]*\]|\s[-–—]\s.*$/gu;
  * @property {string} artist
  * @property {string | null} album
  * @property {string | null} releaseDate
+ * @property {string | null} previewUrl
+ *   A clip of the song, about 30 seconds, that anyone can play. Like the two below: an `https`
+ *   address on one of Apple's hosts, or null.
+ * @property {string | null} songUrl The song's page in Apple Music.
+ * @property {string | null} artworkUrl The cover, as a small square image.
  * @typedef {object} SearchResult
  * @property {string} title As asked for.
  * @property {string} artist As asked for.
@@ -235,7 +241,8 @@ function buildPlainWords(name) {
 }
 
 /**
- * The songs of a search answer that have what a playlist needs.
+ * The songs of a search answer that have what a playlist needs. What Apple gives as an address is
+ * kept only when it is one of Apple's: it is shown as a link and loaded by the preview page.
  * @param {any} body
  * @returns {CatalogSong[]}
  */
@@ -249,6 +256,9 @@ function readCatalogSongs(body) {
     album: typeof song.attributes.albumName === 'string' ? song.attributes.albumName : null,
     releaseDate:
       typeof song.attributes.releaseDate === 'string' ? song.attributes.releaseDate : null,
+    previewUrl: findAppleUrl(song.attributes.previews?.[0]?.url),
+    songUrl: findAppleUrl(song.attributes.url),
+    artworkUrl: findArtworkUrl(song.attributes.artwork?.url),
   }));
 }
 

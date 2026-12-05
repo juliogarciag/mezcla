@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
@@ -65,6 +65,63 @@ describe('the scripts, run with no config', () => {
     });
 
     expect(run.stderr).toContain('Give an array of 1 to 100 songs');
+  });
+});
+
+// The one script that needs no config: it writes a page from what it is given.
+describe('preview.mjs', () => {
+  it('writes the page under the temporary folder, prints where, and leaves the config folder alone', async () => {
+    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
+    const clipUrl = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/halo.m4a';
+    const input = JSON.stringify({
+      name: 'Sunday, slowly',
+      songs: [
+        {
+          title: 'Halo',
+          artist: 'Beyoncé',
+          match: { id: '1', title: 'Halo <b>', artist: 'Beyoncé', previewUrl: clipUrl },
+        },
+        { title: 'Missing', artist: 'Nobody', match: null },
+      ],
+    });
+
+    const run = await runScriptFile('preview.mjs', {
+      configDirectory,
+      args: ['--no-open'],
+      input,
+    });
+
+    expect(run.stderr).toBe('');
+    expect(run.exitCode).toBe(0);
+    const report = JSON.parse(run.stdout) as { pagePath: string };
+    expect(report).toEqual({
+      pagePath: report.pagePath,
+      songCount: 2,
+      clipCount: 1,
+      isOpened: false,
+    });
+    expect(dirname(dirname(report.pagePath))).toBe(await realpath(tmpdir()));
+    const page = await readFile(report.pagePath, 'utf8');
+    expect(page).toContain('<h1>Sunday, slowly</h1>');
+    expect(page).toContain('Halo &lt;b&gt;');
+    expect(page).toContain(`src="${clipUrl}"`);
+    await expect(stat(configDirectory)).rejects.toThrow('ENOENT');
+  });
+
+  it('checks its input with no stack, and opens no path given on its command line', async () => {
+    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
+
+    const run = await runScriptFile('preview.mjs', {
+      configDirectory,
+      args: ['--no-open', fileURLToPath(import.meta.url)],
+      input: '{ "name": "List", "songs": [] }',
+    });
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'Give 1 to 300 "songs", each as search.mjs printed it.\n',
+    });
   });
 });
 

@@ -258,6 +258,33 @@ describe('startPreviewServer', () => {
     await page.stop();
   });
 
+  it('keeps a page that reads through a list longer than a stream holds at once', async () => {
+    const preview = await startServer();
+    const page = await openStream(preview.server);
+    const songs = Array.from({ length: 300 }, (_, turn) => ({
+      title: `Song ${turn}`,
+      artist: 'Somebody',
+      match: {
+        id: String(turn),
+        title: `Song ${turn}`,
+        artist: 'Somebody',
+        album: 'An album with a long name, as albums have',
+        previewUrl: CLIP_URL,
+        songUrl: `https://music.apple.com/pe/album/an-album/1?i=${turn}`,
+      },
+    }));
+
+    for (const name of ['First', 'Second']) {
+      await sendList(preview, { name, songs });
+      const event = await page.readEvent();
+      // More than any version of Node lets a stream hold before it says to wait.
+      expect(event.data.length).toBeGreaterThan(64 * 1024);
+      expect(JSON.parse(event.data)).toMatchObject({ name });
+      expect((await readState(preview))?.pageCount).toBe(1);
+    }
+    await page.stop();
+  });
+
   it('holds 16 pages at most: the oldest is let go when one more opens', async () => {
     const preview = await startServer();
     const pages = [];

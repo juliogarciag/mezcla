@@ -3,11 +3,11 @@ import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
- * Where the preview server is: its port, and the value a list has to come with. The server writes
- * this when it starts and `preview.mjs` reads it to send the next list, so the two find each
- * other with nothing printed. It is one file in a folder of its own under the system's temporary
- * folder, both readable by the user only, and never inside the config folder or the skill's own
- * folder.
+ * Where the preview server is: its port, and the key a list has to come with proof of. The
+ * server writes this when it starts and `preview.mjs` reads it to send the next list, so the two
+ * find each other with nothing printed. It is one file in a folder of its own under the system's
+ * temporary folder, both readable by the user only, and never inside the config folder or the
+ * skill's own folder.
  */
 
 const RECORD_FILE_NAME = 'server.json';
@@ -16,7 +16,7 @@ const KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 /**
  * @typedef {object} PreviewRecord
  * @property {number} port
- * @property {string} key What a request to the server has to carry. It is never printed.
+ * @property {string} key What a request to the server has to prove. It is never printed or sent.
  */
 
 /**
@@ -111,7 +111,7 @@ export async function writePreviewRecord(recordDirectory, record) {
 }
 
 /**
- * A new value for a server to ask of every request: 32 random bytes.
+ * A new key for a server to ask proof of with every request: 32 random bytes.
  * @returns {string}
  */
 export function makePreviewKey() {

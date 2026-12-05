@@ -1,20 +1,24 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { CONNECT_PORT } from './connect-server.mjs';
 import { PortTakenError } from './loopback.mjs';
 import { makePreviewKey, readPreviewRecord, writePreviewRecord } from './preview-record.mjs';
 import { requestPreviewServer, startPreviewServer } from './preview-server.mjs';
 
 /**
  * How `preview.mjs` and the preview server find each other. The server is a process of its own
- * that outlives the command that started it; where it listens and the key it asks for are in a
- * record only the user can read. Each case has one answer:
+ * that outlives the command that started it; where it listens and the key a request to it has
+ * to prove are in a record only the user can read. Each case has one answer:
  *
- * - No record, or one whose server does not answer or does not take its key: a server is started.
- * - A server that runs and takes the record's key: it is sent the list, and none is started.
+ * - No record, or one whose server does not answer or does not prove its key: a server is
+ *   started.
+ * - A server that runs and proves the record's key: it is sent the list, and none is started.
+ *   The list goes to nothing that has not proven the key first.
  * - Two starts at once: the port is the lock. The one that finds it taken waits for the other's
  *   record, sees that its server proves the record's key, and steps aside.
- * - A port taken by something else: the next one, ten in all, then a failure in words.
+ * - A port taken by something else: the next one, ten in all, then a failure in words. The
+ *   sign-in's own port is never one of them.
  */
 
 /** The first port a preview server asks for, one above the sign-in's. */
@@ -31,7 +35,7 @@ const OPEN_TIMEOUT_MILLISECONDS = 15_000;
 // A start that found its port taken gives the other start this long to write its record.
 const RECORD_TRY_COUNT = 10;
 const RECORD_WAIT_MILLISECONDS = 100;
-// Short: ten ports of ten tries each have to fit in the time a start is given.
+// Short: the one port the record names is asked ten times within the time a start is given.
 const RECORD_REQUEST_TIMEOUT_MILLISECONDS = 500;
 // A page left open retries every two seconds: a new server on the old port gives it this long
 // to come back before a second tab is opened.
@@ -143,6 +147,7 @@ export async function stopPreview(recordDirectory) {
  * @param {string} options.recordDirectory
  * @param {Waiter} options.wait
  * @param {import('./preview-server.mjs').TimerStarter} [options.startTimer]
+ * @param {typeof startPreviewServer} [options.startServer] A test's, in place of a real one.
  * @returns {Promise<ServerReady & { server: import('./preview-server.mjs').PreviewServer | null }>}
  */
 export async function runPreviewServer(options) {
@@ -151,7 +156,9 @@ export async function runPreviewServer(options) {
   const ports =
     start.port === 0
       ? Array.from({ length: ANY_PORT_TRY_COUNT }, () => 0)
-      : Array.from({ length: lastPort - start.port + 1 }, (_, index) => start.port + index);
+      : Array.from({ length: lastPort - start.port + 1 }, (_, index) => start.port + index).filter(
+          (port) => port !== CONNECT_PORT,
+        );
   for (const port of ports) {
     const server = await startServerOnPort(port, options);
     if (server !== null) {
@@ -271,10 +278,21 @@ function buildOpenCommand(pageUrl, options) {
 }
 
 /**
+ * Sends the list to the server on record, once it has proven the record's key: what else may
+ * listen on that port is asked for a state it cannot give, and gets no list.
  * @param {PreviewRecord} record
  * @param {string} body
  */
-function sendList(record, body) {
+async function sendList(record, body) {
+  const state = await requestPreviewServer({
+    port: record.port,
+    key: record.key,
+    route: 'GET /state',
+    timeoutMilliseconds: REQUEST_TIMEOUT_MILLISECONDS,
+  });
+  if (state === null) {
+    return null;
+  }
   return requestPreviewServer({
     port: record.port,
     key: record.key,
@@ -341,10 +359,12 @@ async function countReturnedPages(record, wait) {
  * @param {object} options
  * @param {ServerStart} options.start
  * @param {import('./preview-server.mjs').TimerStarter} [options.startTimer]
+ * @param {typeof startPreviewServer} [options.startServer]
  */
 async function startServerOnPort(port, options) {
+  const startServer = options.startServer ?? startPreviewServer;
   try {
-    return await startPreviewServer({
+    return await startServer({
       key: options.start.key,
       port,
       idleMilliseconds: options.start.idleSeconds * 1000,

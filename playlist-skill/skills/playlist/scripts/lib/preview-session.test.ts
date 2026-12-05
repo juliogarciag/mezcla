@@ -7,6 +7,7 @@ import { PassThrough } from 'node:stream';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { PortTakenError } from './loopback.mjs';
 import { readPreview } from './preview-list.mjs';
 import { makePreviewKey, readPreviewRecord, writePreviewRecord } from './preview-record.mjs';
 import { requestPreviewServer } from './preview-server.mjs';
@@ -140,8 +141,8 @@ describe('showPreview', () => {
     const record = await readPreviewRecord(session.recordDirectory);
     expect(report).toMatchObject({ isStarted: true, isOpened: true });
     expect(record?.port).not.toBe(other.port);
-    // The key of the record went to what answered there and to nothing else: it opened nothing.
-    expect(other.requests).toEqual(['POST /list']);
+    // What answered there was asked for a state, proved nothing, and was sent no list.
+    expect(other.requests).toEqual(['GET /state']);
   });
 
   it('takes the next port when the first is taken by something else', async () => {
@@ -275,6 +276,24 @@ describe('runPreviewServer', () => {
 
     expect(second).toEqual({ port: first.port, isAlreadyRunning: true, server: null });
     expect(waitCount).toBe(3);
+  });
+
+  it('never takes the sign-in’s port, whichever port it was told to ask for first', async () => {
+    const tried: number[] = [];
+    const session = await makeSession();
+    await expect(
+      runPreviewServer({
+        start: { key: makePreviewKey(), port: 8785, idleSeconds: IDLE_SECONDS },
+        recordDirectory: session.recordDirectory,
+        wait: async () => {},
+        startServer: async (options) => {
+          tried.push(options.port);
+          throw new PortTakenError(options.port);
+        },
+      }),
+    ).rejects.toThrow('Ports 8785 to 8794 are taken');
+
+    expect(tried).toEqual([8785, 8786, 8787, 8788, 8789, 8790, 8792, 8793, 8794]);
   });
 
   it('stops the server it started when where it is cannot be recorded', async () => {

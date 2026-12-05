@@ -253,6 +253,33 @@ describe('the preview page’s script', () => {
     expect(readButton(halo).label).toBe('Play the clip of Halo <b>');
   });
 
+  it('keeps what a card said of its clip, and the keyboard on a link, through a redraw', async () => {
+    const page = await openPage();
+    const quiet = makeSong('Quiet', { id: '7', previewUrl: null });
+    page.sendList({ name: 'List', songs: [LIST.songs[0], quiet] });
+    const [halo, second] = page.getCards();
+    sendPress(halo);
+    page.clips[0]?.sendFailure(2);
+    findChild(second, 'a')?.focus();
+
+    page.sendList({
+      name: 'List',
+      songs: [
+        { ...LIST.songs[0], match: { ...HALO, album: 'Another album' } },
+        { ...quiet, match: { ...quiet.match, album: 'Another album' } },
+      ],
+    });
+
+    expect(page.getCards()).toEqual([halo, second]);
+    expect(readCard(halo).texts).toEqual([
+      'Halo <b>',
+      'Beyoncé · Another album',
+      expect.stringContaining('The clip did not load'),
+    ]);
+    // A card with no clip has no button: the keyboard is back on its link.
+    expect(page.getFocusedElement()).toBe(findChild(second, 'a'));
+  });
+
   it('stops a clip whose song is still listed with another clip', async () => {
     const page = await openPage();
     page.sendList(LIST);

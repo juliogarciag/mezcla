@@ -77,8 +77,8 @@ function handleReturn() {
 
 // Written only when it changes: a line that is read aloud is not read again every two seconds.
 function showConnection(isLive) {
-  const isChanged = isAway === isLive;
-  if (!isChanged) {
+  const isSameState = isAway !== isLive;
+  if (isSameState) {
     return;
   }
   isAway = !isLive;
@@ -123,13 +123,17 @@ function findFocusedCard() {
   return null;
 }
 
-// Moving or redrawing a card takes the keyboard off it: it is put back on the card's button.
+// Moving or redrawing a card takes the keyboard off it: it is put back on the card's button,
+// or on its link when it has no clip to play.
 function keepFocus(card) {
   const isShown = card !== null && cards.get(card.key) === card;
   const isLost = isShown && !card.element.contains(document.activeElement);
-  const canFocus = isLost && card.clipUrl !== null;
-  if (canFocus) {
-    card.coverElement.focus();
+  if (!isLost) {
+    return;
+  }
+  const focusElement = card.clipUrl === null ? card.linkElement : card.coverElement;
+  if (focusElement !== null) {
+    focusElement.focus();
   }
 }
 
@@ -176,7 +180,10 @@ function writeCard(card, song, content) {
   card.positionElement = buildElement('span', 'position', '');
   card.coverElement = buildElement(song.clipUrl === null ? 'div' : 'button', 'cover', '');
   card.signElement = buildElement('span', 'sign', PLAY_SIGN);
-  card.problemElement = buildElement('p', 'problem', '');
+  // What a card said of a clip that did not play is still true of it when the card is redrawn.
+  const problem = card.problemElement === undefined ? '' : card.problemElement.textContent;
+  card.problemElement = buildElement('p', 'problem', problem);
+  card.linkElement = null;
   card.progressElement = buildElement('progress', '', '');
   card.timeElement = buildElement('span', 'time', '');
   if (song.coverUrl !== null) {
@@ -200,18 +207,24 @@ function writeCard(card, song, content) {
   if (status !== '') {
     aboutElement.append(buildElement('p', 'status', status));
   }
-  const listen = buildElement('div', 'listen', '');
+  const listenElement = buildElement('div', 'listen', '');
   if (song.clipUrl !== null) {
     // Read aloud when it changes: it only ever says that a clip did not play.
     card.problemElement.setAttribute('role', 'status');
     aboutElement.append(card.problemElement);
-    addPlayer(card, listen);
+    addPlayer(card, listenElement);
   }
   const hasSongPage = song.songUrl !== null && song.songUrl.startsWith(SONG_PAGE_START);
   if (hasSongPage) {
-    listen.append(buildSongLink(song));
+    card.linkElement = buildSongLink(song);
+    listenElement.append(card.linkElement);
   }
-  card.element.replaceChildren(card.positionElement, card.coverElement, aboutElement, listen);
+  card.element.replaceChildren(
+    card.positionElement,
+    card.coverElement,
+    aboutElement,
+    listenElement,
+  );
   const isPlaying = card.clip !== null && !card.clip.paused;
   showPlaying(card, isPlaying);
   if (card.clip !== null) {
@@ -228,7 +241,7 @@ function findStatus(song) {
 }
 
 // The cover becomes the play button, with its progress and its time next to the song.
-function addPlayer(card, listen) {
+function addPlayer(card, listenElement) {
   card.coverElement.type = 'button';
   card.signElement.setAttribute('aria-hidden', 'true');
   card.coverElement.append(card.signElement);
@@ -238,7 +251,7 @@ function addPlayer(card, listen) {
   card.progressElement.max = 1;
   card.progressElement.value = 0;
   card.progressElement.setAttribute('aria-label', `How far the clip of ${card.title} has played`);
-  listen.append(card.progressElement, card.timeElement);
+  listenElement.append(card.progressElement, card.timeElement);
 }
 
 function buildSongLink(song) {
@@ -265,10 +278,10 @@ function handleClipPress(card) {
     clip.pause();
     return;
   }
-  for (const other of cards.values()) {
-    const isOtherPlaying = other !== card && other.clip !== null && !other.clip.paused;
+  for (const otherCard of cards.values()) {
+    const isOtherPlaying = otherCard !== card && otherCard.clip !== null && !otherCard.clip.paused;
     if (isOtherPlaying) {
-      other.clip.pause();
+      otherCard.clip.pause();
     }
   }
   showProblem(card, '');
@@ -370,6 +383,6 @@ function showProgress(card, clip) {
 
 // Seconds as the minutes and seconds a player shows: 0:07.
 function buildTime(seconds) {
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+  const wholeSeconds = Math.floor(seconds);
+  return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}`;
 }

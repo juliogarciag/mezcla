@@ -236,16 +236,20 @@ export async function startPreviewServer(options) {
   }
 
   /**
-   * Sends a page an event. A page that does not read what it is sent is let go of, so nothing
-   * piles up for it; a real page comes back by itself and gets the list as it is then.
+   * Sends a page an event. A page that has not yet read what the list before left for it is let
+   * go of, so nothing piles up for it; a real page comes back by itself and gets the list as it
+   * is then. What this write returns says nothing of the page: a long list is more than a
+   * stream holds at once, however fast its reader.
    * @param {import('node:http').ServerResponse} page
    * @param {string} event
    */
   function sendEvent(page, event) {
-    const isKeepingUp = page.write(event);
-    if (!isKeepingUp) {
+    const isBehind = page.writableNeedDrain;
+    if (isBehind) {
       stopPage(page);
+      return;
     }
+    page.write(event);
   }
 
   /** @param {import('node:http').ServerResponse} page */

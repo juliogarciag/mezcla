@@ -2,7 +2,7 @@
 import { execFile } from 'node:child_process';
 
 import { getConfigDirectory } from './lib/config.mjs';
-import { startConnectServer } from './lib/connect-server.mjs';
+import { CONNECT_PORT, startConnectServer } from './lib/connect-server.mjs';
 import { runScript, loadDeveloperToken } from './lib/script.mjs';
 import { writeUserToken } from './lib/user-token.mjs';
 
@@ -14,8 +14,6 @@ import { writeUserToken } from './lib/user-token.mjs';
  * Prints where the sign-in was stored, never the token.
  */
 
-// One port, so the browser sees the same site each time and remembers its sign-in for it.
-const DEFAULT_PORT = 8791;
 const SIGN_IN_TIMEOUT_MILLISECONDS = 10 * 60 * 1000;
 
 async function runConnect() {
@@ -57,7 +55,7 @@ async function runConnect() {
 /** @param {string[]} argv */
 function readPort(argv) {
   const position = argv.indexOf('--port');
-  const port = position === -1 ? DEFAULT_PORT : Number(argv[position + 1]);
+  const port = position === -1 ? CONNECT_PORT : Number(argv[position + 1]);
   const isPort = Number.isInteger(port) && port > 0 && port < 65536;
   if (!isPort) {
     throw new Error('--port takes a number between 1 and 65535.');

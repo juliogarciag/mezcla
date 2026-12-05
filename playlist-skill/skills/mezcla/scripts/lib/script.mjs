@@ -3,13 +3,13 @@ import {
   getConfigDirectory,
   readConfig,
   readPrivateKey,
-  writeConfigTemplate,
+  writeSetupFiles,
 } from './config.mjs';
 import { buildDeveloperToken } from './developer-token.mjs';
 
 /**
  * What every script starts and ends with: a developer token signed from the user's config, and
- * failures told in one line, with a config to fill in written when there is none.
+ * failures told in words, with the files to fill in written when there is no config.
  */
 
 /**
@@ -38,8 +38,22 @@ export async function runScript(runWork) {
     console.error(error instanceof Error ? error.message : 'Something failed.');
     const isConfigMissing = error instanceof ConfigError && error.kind === 'missing';
     if (isConfigMissing) {
-      const configPath = await writeConfigTemplate(getConfigDirectory());
-      console.error(`\nA config to fill in was written to ${configPath}.`);
+      const files = await writeSetupFiles(getConfigDirectory());
+      console.error(
+        [
+          '',
+          'Two files to fill in were created for you:',
+          `  1. ${files.configPath}`,
+          '     Paste your Team ID and your Key ID. Its comments say where to find them.',
+          `  2. ${files.privateKeyPath}`,
+          '     Paste the contents of the .p8 file Apple gave you for that key.',
+          '',
+          'To open both in TextEdit:',
+          `  open -e "${files.configPath}" "${files.privateKeyPath}"`,
+          '',
+          'Then run this command again.',
+        ].join('\n'),
+      );
     }
     process.exit(1);
   }

@@ -8,9 +8,10 @@ import {
   ConfigError,
   getConfigDirectory,
   getConfigPath,
+  getPrivateKeyPath,
   readConfig,
   readPrivateKey,
-  writeConfigTemplate,
+  writeSetupFiles,
 } from './config.mjs';
 
 describe('getConfigDirectory', () => {
@@ -20,82 +21,129 @@ describe('getConfigDirectory', () => {
   });
 });
 
-describe('readConfig', () => {
-  it('returns a filled-in config', async () => {
-    const configDirectory = await makeConfigDirectory({
-      teamId: 'TEAM123456',
-      keyId: 'KEY1234567',
-      privateKeyPath: '/keys/AuthKey.p8',
+describe('writeSetupFiles', () => {
+  it('writes a commented config and an empty key file, for the user only', async () => {
+    const configDirectory = join(await makeDirectory(), 'mezcla');
+
+    const files = await writeSetupFiles(configDirectory);
+
+    expect(files).toEqual({
+      configPath: getConfigPath(configDirectory),
+      privateKeyPath: getPrivateKeyPath(configDirectory),
     });
+    expect((await stat(configDirectory)).mode & 0o777).toBe(0o700);
+    expect((await stat(files.configPath)).mode & 0o777).toBe(0o600);
+    expect((await stat(files.privateKeyPath)).mode & 0o777).toBe(0o600);
+    expect(await readFile(files.configPath, 'utf8')).toContain('// 1. Your Team ID');
+    expect(await readFile(files.privateKeyPath, 'utf8')).toBe('');
+  });
+
+  it('leaves what someone filled in as it is', async () => {
+    const configDirectory = await makeDirectory();
+    await writeFile(getConfigPath(configDirectory), 'filled in');
+    await writeFile(getPrivateKeyPath(configDirectory), 'pasted key');
+
+    await writeSetupFiles(configDirectory);
+
+    expect(await readFile(getConfigPath(configDirectory), 'utf8')).toBe('filled in');
+    expect(await readFile(getPrivateKeyPath(configDirectory), 'utf8')).toBe('pasted key');
+  });
+});
+
+describe('readConfig', () => {
+  it('reads the template once its two ids are pasted, with the key next to it', async () => {
+    const configDirectory = await makeDirectory();
+    const files = await writeSetupFiles(configDirectory);
+    const template = await readFile(files.configPath, 'utf8');
+    await writeFile(
+      files.configPath,
+      template.replace('PASTE_TEAM_ID', 'TEAM123456').replace('PASTE_KEY_ID', 'KEY1234567'),
+    );
 
     expect(await readConfig(configDirectory)).toEqual({
       teamId: 'TEAM123456',
       keyId: 'KEY1234567',
-      privateKeyPath: '/keys/AuthKey.p8',
+      privateKeyPath: files.privateKeyPath,
     });
   });
 
-  it('says what to fill in when there is no config', async () => {
-    const configDirectory = await mkdtemp(join(tmpdir(), 'mezcla-config-'));
+  it('reads comments, trailing commas and a key kept somewhere else', async () => {
+    const configDirectory = await makeConfigDirectory(`{
+      /* a block
+         comment */
+      "teamId": "TEAM123456", // not a comment inside a string: "//"
+      "keyId": "KEY1234567",
+      "privateKeyPath": "/keys/Auth//Key \\" }.p8",
+    }`);
+
+    expect(await readConfig(configDirectory)).toEqual({
+      teamId: 'TEAM123456',
+      keyId: 'KEY1234567',
+      privateKeyPath: '/keys/Auth//Key " }.p8',
+    });
+  });
+
+  it('says the app is not set up when there is no config', async () => {
+    const configDirectory = await makeDirectory();
 
     const failure = await readFailure(readConfig(configDirectory));
 
     expect(failure.kind).toBe('missing');
     expect(failure.message).toContain(getConfigPath(configDirectory));
-    expect(failure.message).toContain('"teamId"');
-    expect(failure.message).toContain('"keyId"');
-    expect(failure.message).toContain('"privateKeyPath"');
+  });
+
+  it('says the template is not filled in yet', async () => {
+    const configDirectory = await makeDirectory();
+    await writeSetupFiles(configDirectory);
+
+    const failure = await readFailure(readConfig(configDirectory));
+
+    expect(failure.kind).toBe('malformed');
+    expect(failure.message).toContain('"teamId" still holds the placeholder');
+    expect(failure.message).toContain('"keyId" still holds the placeholder');
   });
 
   it('says which fields are wrong, without repeating what they hold', async () => {
-    const configDirectory = await makeConfigDirectory({ teamId: 'secret-team', keyId: 12 });
+    const configDirectory = await makeConfigDirectory(
+      '{ "teamId": "secret-team", "keyId": 12, "privateKeyPath": 5 }',
+    );
 
     const failure = await readFailure(readConfig(configDirectory));
 
     expect(failure.kind).toBe('malformed');
     expect(failure.message).toContain('"teamId" is not 10 capitals and digits');
     expect(failure.message).toContain('"keyId" is not 10 capitals and digits');
-    expect(failure.message).toContain('"privateKeyPath" is missing');
+    expect(failure.message).toContain('"privateKeyPath" is not a path');
     expect(failure.message).not.toContain('secret-team');
   });
 
-  it('refuses a file that is not JSON, and the template nobody filled in', async () => {
-    const configDirectory = await mkdtemp(join(tmpdir(), 'mezcla-config-'));
-    await writeFile(getConfigPath(configDirectory), 'teamId = TEAM123456');
-    expect((await readFailure(readConfig(configDirectory))).message).toContain('not valid JSON');
+  it('refuses a file that is not JSON, without repeating it', async () => {
+    const configDirectory = await makeConfigDirectory('teamId = SECRETTEAM');
 
-    const emptyDirectory = await mkdtemp(join(tmpdir(), 'mezcla-config-'));
-    await writeConfigTemplate(emptyDirectory);
-    const failure = await readFailure(readConfig(emptyDirectory));
-    expect(failure.message).toContain('still holds the placeholders');
-  });
-});
+    const failure = await readFailure(readConfig(configDirectory));
 
-describe('writeConfigTemplate', () => {
-  it('writes a config only the user can read, and never over one that exists', async () => {
-    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-config-')), 'mezcla');
-
-    const configPath = await writeConfigTemplate(configDirectory);
-
-    expect((await stat(configPath)).mode & 0o777).toBe(0o600);
-    expect(JSON.parse(await readFile(configPath, 'utf8'))).toHaveProperty('privateKeyPath');
-    await expect(writeConfigTemplate(configDirectory)).rejects.toThrow();
+    expect(failure.message).toContain('cannot be read');
+    expect(failure.message).not.toContain('SECRETTEAM');
   });
 });
 
 describe('readPrivateKey', () => {
   it('reads a PEM file', async () => {
-    const privateKeyPath = join(await mkdtemp(join(tmpdir(), 'mezcla-key-')), 'AuthKey.p8');
+    const privateKeyPath = join(await makeDirectory(), 'AuthKey.p8');
     await writeFile(privateKeyPath, '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----');
 
     expect(await readPrivateKey({ privateKeyPath })).toContain('AAAA');
   });
 
-  it('names a file that is missing or is not a key, and holds nothing of it', async () => {
-    const privateKeyPath = join(await mkdtemp(join(tmpdir(), 'mezcla-key-')), 'AuthKey.p8');
+  it('names a file that is missing, empty or not a key, and holds nothing of it', async () => {
+    const privateKeyPath = join(await makeDirectory(), 'AuthKey.p8');
     const missing = await readFailure(readPrivateKey({ privateKeyPath }));
     expect(missing.kind).toBe('key');
     expect(missing.message).toContain(privateKeyPath);
+
+    await writeFile(privateKeyPath, '\n');
+    const empty = await readFailure(readPrivateKey({ privateKeyPath }));
+    expect(empty.message).toContain('is still empty: paste');
 
     await writeFile(privateKeyPath, 'what-this-file-holds');
     const wrong = await readFailure(readPrivateKey({ privateKeyPath }));
@@ -106,9 +154,13 @@ describe('readPrivateKey', () => {
 
 // ---- Helpers ----
 
-async function makeConfigDirectory(config: unknown): Promise<string> {
-  const configDirectory = await mkdtemp(join(tmpdir(), 'mezcla-config-'));
-  await writeFile(getConfigPath(configDirectory), JSON.stringify(config));
+function makeDirectory(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'mezcla-config-'));
+}
+
+async function makeConfigDirectory(configText: string): Promise<string> {
+  const configDirectory = await makeDirectory();
+  await writeFile(getConfigPath(configDirectory), configText);
   return configDirectory;
 }
 

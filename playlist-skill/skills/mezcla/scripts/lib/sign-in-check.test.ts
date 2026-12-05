@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { fetchAppleMusic } from './apple-music-api.mjs';
-import { checkSignIn } from './sign-in-check.mjs';
+import { checkDeveloperToken, checkSignIn } from './sign-in-check.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -85,6 +85,29 @@ describe('checkSignIn', () => {
   });
 });
 
+describe('checkDeveloperToken', () => {
+  it('asks Apple with the developer token alone, and reports a refusal in Apple’s words', async () => {
+    const accepted = makeAppleStub({});
+    const refused = makeAppleStub({ isRefused: true });
+
+    const acceptedCheck = await checkDeveloperToken({
+      developerToken: 'developer.token.stub',
+      fetchApple: accepted.fetchApple,
+    });
+    const refusedCheck = await checkDeveloperToken({
+      developerToken: 'developer.token.stub',
+      fetchApple: refused.fetchApple,
+    });
+
+    expect(acceptedCheck.isAccepted).toBe(true);
+    expect(accepted.requests[0]?.url.href).toBe('https://api.music.apple.com/v1/storefronts/us');
+    expect(accepted.requests[0]?.userToken).toBeNull();
+    expect(refusedCheck.isAccepted).toBe(false);
+    expect(refusedCheck.line).toContain('→ 403: 40300 / Invalid authentication');
+    expect(refusedCheck.line).not.toContain('developer.token.stub');
+  });
+});
+
 describe('fetchAppleMusic', () => {
   it('refuses to send the tokens anywhere but Apple’s API', async () => {
     const apple = makeAppleStub({});
@@ -134,6 +157,9 @@ function makeAppleStub(options: { isRefused?: boolean; folderNames?: string[] })
     }
     if (method === 'POST') {
       return Response.json({ data: [{ id: 'p.created' }] }, { status: 201 });
+    }
+    if (url.pathname === '/v1/storefronts/us') {
+      return Response.json({ data: [{ id: 'us' }] });
     }
     if (url.pathname === '/v1/me/storefront') {
       return Response.json({ data: [{ id: 'pe' }] });

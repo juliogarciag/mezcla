@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { getConfigDirectory } from './lib/config.mjs';
 import { runScript, loadDeveloperToken } from './lib/script.mjs';
-import { checkSignIn } from './lib/sign-in-check.mjs';
+import { checkDeveloperToken, checkSignIn } from './lib/sign-in-check.mjs';
 import { getUserTokenPath, readUserToken } from './lib/user-token.mjs';
 
 /**
@@ -16,6 +16,13 @@ import { getUserTokenPath, readUserToken } from './lib/user-token.mjs';
 runScript(async () => {
   const configDirectory = getConfigDirectory();
   const developerToken = await loadDeveloperToken(configDirectory);
+  const developerTokenCheck = await checkDeveloperToken({ developerToken, fetchApple: fetch });
+  console.log(developerTokenCheck.line);
+  if (!developerTokenCheck.isAccepted) {
+    throw new Error(
+      'Apple does not accept the developer token: the Team ID, the Key ID and the key do not go together, or the key has no MusicKit (Media Services) access.',
+    );
+  }
   const signIn = await readUserToken(configDirectory);
   if (signIn === null) {
     throw new Error(

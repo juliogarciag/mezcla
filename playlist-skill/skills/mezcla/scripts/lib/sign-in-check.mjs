@@ -6,6 +6,7 @@ import { fetchAppleMusic, readAppleErrors, readFirstId } from './apple-music-api
  * Apple's own error text, never a token.
  */
 
+const API_URL = 'https://api.music.apple.com';
 const FOLDER_NAME = 'mezcla';
 const MILLISECONDS_IN_DAY = 24 * 60 * 60 * 1000;
 
@@ -82,6 +83,28 @@ export async function checkSignIn(options) {
       : 'The sign-in does not fully work from a script: see the statuses above.',
   );
   return { isWorking, lines };
+}
+
+/**
+ * Whether Apple accepts the developer token by itself, on a request that needs no sign-in. A
+ * refusal here means the Team ID, the Key ID or the key is not one Apple takes for MusicKit, and
+ * no sign-in can work until it does.
+ * @param {{ developerToken: string, fetchApple: typeof fetch }} options
+ * @returns {Promise<{ isAccepted: boolean, line: string }>}
+ */
+export async function checkDeveloperToken(options) {
+  const name = 'GET /v1/storefronts/us with the developer token alone';
+  let response;
+  try {
+    response = await options.fetchApple(new URL('/v1/storefronts/us', API_URL), {
+      headers: { Authorization: `Bearer ${options.developerToken}` },
+    });
+  } catch {
+    return { isAccepted: false, line: `${name} → Apple could not be reached` };
+  }
+  const errors = response.ok ? '' : await readAppleErrors(response);
+  const errorText = errors === '' ? '' : `: ${errors}`;
+  return { isAccepted: response.ok, line: `${name} → ${response.status}${errorText}` };
 }
 
 /**

@@ -1,0 +1,68 @@
+$ claude --version
+2.1.337 (Claude Code)
+
+== 0. the temporary config knows no mezcla
+0
+
+== 1. the repository as on main (version 0.1.0), installed
+8142cb8 as on main
+  "version": "0.1.0",
+Adding marketplace…✔ Successfully added marketplace: mezcla (declared in user settings)
+Installing plugin "mezcla@mezcla"...✔ Successfully installed plugin: mezcla@mezcla (scope: user)
+        "version": "0.1.0",
+        "gitCommitSha": "8142cb873c72bdef8c573f66b44f20d718424d65"
+
+== 2. a commit that changes the skill and keeps the version: the fault of issue 19
+1590337 skill change, version kept
+$ claude plugin marketplace update mezcla
+✔ Successfully updated marketplace: mezcla
+$ claude plugin update mezcla@mezcla
+✔ mezcla is already at the latest version (0.1.0).
+on record:
+        "version": "0.1.0",
+        "gitCommitSha": "8142cb873c72bdef8c573f66b44f20d718424d65"
+
+== 3. this branch's manifests (no version), committed
+repo/playlist-skill/.claude-plugin/plugin.json:0
+repo/.claude-plugin/marketplace.json:0
+363905c version removed
+$ claude plugin marketplace update mezcla
+✔ Successfully updated marketplace: mezcla
+$ claude plugin update mezcla@mezcla
+✔ Plugin "mezcla" updated from 0.1.0 to 363905c47354 for scope user. Restart to apply changes.
+on record:
+        "version": "363905c47354",
+        "gitCommitSha": "363905c473545adefd120ff0c23b190297184640"
+
+== 4. a later commit inside playlist-skill/
+207b0e2 skill change
+$ claude plugin marketplace update mezcla
+✔ Successfully updated marketplace: mezcla
+$ claude plugin update mezcla@mezcla
+✔ Plugin "mezcla" updated from 363905c47354 to 207b0e2c1eea for scope user. Restart to apply changes.
+on record:
+        "version": "207b0e2c1eea",
+        "gitCommitSha": "207b0e2c1eea841f4c2e44cfd0ec8c44c0926dd4"
+
+== 5. a later commit outside playlist-skill/
+2f365b5 change outside the plugin
+$ claude plugin marketplace update mezcla
+✔ Successfully updated marketplace: mezcla
+$ claude plugin update mezcla@mezcla
+✔ Plugin "mezcla" updated from 207b0e2c1eea to 2f365b566bb5 for scope user. Restart to apply changes.
+on record:
+        "version": "2f365b566bb5",
+        "gitCommitSha": "2f365b566bb56c48b7c6a68cb49df221dfad8674"
+
+== 6. nothing new
+$ claude plugin update mezcla@mezcla
+✔ mezcla is already at the latest version (2f365b566bb5).
+
+== 7. what each installed copy holds (markers A from step 2, B from step 4)
+0.1.0: A=0 B=0
+207b0e2c1eea: A=1 B=1
+2f365b566bb5: A=1 B=1
+363905c47354: A=1 B=0
+$ claude plugin list
+  ❯ mezcla@mezcla
+    Version: 2f365b566bb5

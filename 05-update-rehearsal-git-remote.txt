@@ -1,0 +1,56 @@
+$ claude --version
+2.1.337 (Claude Code)
+
+== 0. the temporary config knows no mezcla
+0
+
+== 1. the repository as on main (version 0.1.0), pushed to the remote, installed from it
+faca05f as on main
+$ claude plugin marketplace add https://example.invalid/mezcla.git
+✔ Successfully added marketplace: mezcla (declared in user settings)
+"source": "git"
+Installing plugin "mezcla@mezcla"...✔ Successfully installed plugin: mezcla@mezcla (scope: user)
+        "version": "0.1.0",
+        "gitCommitSha": "faca05fc1de4994e7b3494d94cd13b4c4b5475ed"
+
+== 2. this branch's manifests (no version) and a skill change, pushed; the plugin update command alone
+1bdd4b8 version removed
+$ claude plugin update mezcla@mezcla
+✔ mezcla is already at the latest version (0.1.0).
+
+== 3. both commands, in the README's order
+$ claude plugin marketplace update mezcla
+✔ Successfully updated marketplace: mezcla
+$ claude plugin update mezcla@mezcla
+✔ Plugin "mezcla" updated from 0.1.0 to 1bdd4b866ac6 for scope user. Restart to apply changes.
+on record:
+        "version": "1bdd4b866ac6",
+        "gitCommitSha": "1bdd4b866ac6c76cdadcc76cde641ffd77b2a7c6"
+
+== 4. a later commit outside playlist-skill/, pushed
+5f66db6 change outside the plugin
+$ claude plugin marketplace update mezcla
+✔ Successfully updated marketplace: mezcla
+$ claude plugin update mezcla@mezcla
+✔ Plugin "mezcla" updated from 1bdd4b866ac6 to 5f66db6add08 for scope user. Restart to apply changes.
+on record:
+        "version": "5f66db6add08",
+        "gitCommitSha": "5f66db6add08308cb7f0a8ec474b7b2193ac4971"
+
+== 5. nothing new
+$ claude plugin marketplace update mezcla
+✔ Successfully updated marketplace: mezcla
+$ claude plugin update mezcla@mezcla
+✔ mezcla is already at the latest version (5f66db6add08).
+on record:
+        "version": "5f66db6add08",
+        "gitCommitSha": "5f66db6add08308cb7f0a8ec474b7b2193ac4971"
+
+== 6. what each installed copy holds (marker A from step 2)
+0.1.0: A=0
+1bdd4b866ac6: A=1
+5f66db6add08: A=1
+$ claude plugin list
+  ❯ mezcla@mezcla
+    Version: 5f66db6add08
+    Scope: user

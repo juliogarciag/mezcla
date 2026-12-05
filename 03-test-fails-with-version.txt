@@ -1,0 +1,21 @@
+$ # "version": "0.1.0" put back in playlist-skill/.claude-plugin/plugin.json
+$ pnpm vitest run playlist-skill/manifests.test.ts
+     × name no version in the plugin manifest, so the commit is the version 4ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  playlist-skill/manifests.test.ts > the two manifests > name no version in the plugin manifest, so the commit is the version
+AssertionError: expected { name: 'mezcla', …(4) } to not have property "version"
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+
+$ # "version": "0.1.0" put back in .claude-plugin/marketplace.json
+$ pnpm vitest run playlist-skill/manifests.test.ts
+     × name no version in the marketplace entry 3ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  playlist-skill/manifests.test.ts > the two manifests > name no version in the marketplace entry
+AssertionError: expected { name: 'mezcla', …(3) } to not have property "version"
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+
+$ # both manifests as committed
+ Test Files  1 passed (1)
+      Tests  3 passed (3)

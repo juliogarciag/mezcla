@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { PortTakenError } from './loopback.mjs';
-import { countClips } from './preview-list.mjs';
 import { makePreviewKey, readPreviewRecord, writePreviewRecord } from './preview-record.mjs';
 import { requestPreviewServer, startPreviewServer } from './preview-server.mjs';
 
@@ -14,7 +13,7 @@ import { requestPreviewServer, startPreviewServer } from './preview-server.mjs';
  * - No record, or one whose server does not answer or does not take its key: a server is started.
  * - A server that runs and takes the record's key: it is sent the list, and none is started.
  * - Two starts at once: the port is the lock. The one that finds it taken waits for the other's
- *   record, sees that its server answers, and steps aside.
+ *   record, sees that its server proves the record's key, and steps aside.
  * - A port taken by something else: the next one, ten in all, then a failure in words.
  */
 
@@ -23,12 +22,17 @@ export const PREVIEW_PORT = 8792;
 /** How long after the last list a server stops by itself. */
 export const IDLE_SECONDS = 30 * 60;
 const PORT_COUNT = 10;
+const PORT_MAX = 65535;
+// With any free port asked for, the second loopback address may have the one the first got.
+const ANY_PORT_TRY_COUNT = 3;
 const REQUEST_TIMEOUT_MILLISECONDS = 5000;
-const START_TIMEOUT_MILLISECONDS = 15_000;
+const START_TIMEOUT_MILLISECONDS = 30_000;
 const OPEN_TIMEOUT_MILLISECONDS = 15_000;
 // A start that found its port taken gives the other start this long to write its record.
 const RECORD_TRY_COUNT = 10;
 const RECORD_WAIT_MILLISECONDS = 100;
+// Short: ten ports of ten tries each have to fit in the time a start is given.
+const RECORD_REQUEST_TIMEOUT_MILLISECONDS = 500;
 // A page left open retries every two seconds: a new server on the old port gives it this long
 // to come back before a second tab is opened.
 const PAGE_TRY_COUNT = 8;
@@ -46,7 +50,7 @@ const SERVER_SCRIPT_PATH = fileURLToPath(new URL('../preview-server.mjs', import
  *
  * @typedef {object} ServerReady What a server process says once, when it is ready or steps aside.
  * @property {number} port
- * @property {boolean} isRunning Whether a server was already running there, so none was started.
+ * @property {boolean} isAlreadyRunning Whether a server already ran there, so none was started.
  *
  * @typedef {(start: ServerStart) => Promise<ServerReady>} ServerProcessStarter
  *
@@ -96,15 +100,16 @@ export async function showPreview(preview, options) {
   // A page left open by a server that stopped finds a new one on the same port by itself.
   const canPageReturn = isStarted && openPageCount === 0 && previousRecord?.port === record.port;
   if (canPageReturn) {
-    openPageCount = await waitForPage(record, options.wait);
+    openPageCount = await countReturnedPages(record, options.wait);
   }
   const pageUrl = `http://localhost:${record.port}/`;
   const shouldOpen = options.shouldOpen && openPageCount === 0;
   const isOpened = shouldOpen && (await options.openPage(pageUrl));
   return {
     pageUrl,
-    songCount: preview.songs.length,
-    clipCount: countClips(preview),
+    // As the server counts them: it is what the page shows.
+    songCount: answer.state.songCount,
+    clipCount: answer.state.clipCount,
     isStarted,
     openPageCount,
     isOpened,
@@ -142,10 +147,13 @@ export async function stopPreview(recordDirectory) {
  */
 export async function runPreviewServer(options) {
   const start = options.start;
+  const lastPort = Math.min(start.port + PORT_COUNT - 1, PORT_MAX);
   const ports =
-    start.port === 0 ? [0] : Array.from({ length: PORT_COUNT }, (_, index) => start.port + index);
+    start.port === 0
+      ? Array.from({ length: ANY_PORT_TRY_COUNT }, () => 0)
+      : Array.from({ length: lastPort - start.port + 1 }, (_, index) => start.port + index);
   for (const port of ports) {
-    const server = await findFreeServer(port, options);
+    const server = await startServerOnPort(port, options);
     if (server !== null) {
       try {
         await writePreviewRecord(options.recordDirectory, { port: server.port, key: start.key });
@@ -153,51 +161,64 @@ export async function runPreviewServer(options) {
         await server.stop();
         throw error;
       }
-      return { port: server.port, isRunning: false, server };
+      return { port: server.port, isAlreadyRunning: false, server };
     }
-    const isRunning = await isRecordedServerRunning(port, options);
-    if (isRunning) {
-      return { port, isRunning: true, server: null };
+    const isAlreadyRunning = port !== 0 && (await isRecordedServerOnPort(port, options));
+    if (isAlreadyRunning) {
+      return { port, isAlreadyRunning: true, server: null };
     }
   }
+  if (start.port === 0) {
+    throw new Error('No free port was found on this machine for the preview page. Run this again.');
+  }
   throw new Error(
-    `Ports ${start.port} to ${start.port + PORT_COUNT - 1} are taken on this machine by something else: the preview page has nowhere to be served from. Pass --port <n> for another.`,
+    `Ports ${start.port} to ${lastPort} are taken on this machine by something else: the preview page has nowhere to be served from. Pass --port <n> for another.`,
   );
 }
 
 /**
  * Starts the server as a process of its own, which goes on after this one ends, and gives what
- * it says once it is ready. The key goes to it on its standard input: not on a command line,
- * which other users of the machine can list.
- * @type {ServerProcessStarter}
+ * it says once it is ready. The key goes to it on its standard input: not on a command line or
+ * in its environment, which other users of the machine can list.
+ * @param {ServerStart} start
+ * @param {object} [options] What a test puts in place of the real script, process and clock.
+ * @param {string} [options.scriptPath]
+ * @param {typeof spawn} [options.spawnProcess]
+ * @param {import('./preview-server.mjs').TimerStarter} [options.startTimer]
+ * @returns {Promise<ServerReady>}
  */
-export function startServerProcess(start) {
+export function startServerProcess(start, options = {}) {
+  const spawnProcess = options.spawnProcess ?? spawn;
+  const startTimer = options.startTimer ?? startRealTimer;
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [SERVER_SCRIPT_PATH], {
+    const child = spawnProcess(process.execPath, [options.scriptPath ?? SERVER_SCRIPT_PATH], {
       detached: true,
       stdio: ['pipe', 'pipe', 'ignore'],
     });
     let output = '';
+    let isFinished = false;
     /** @param {() => void} settle */
     const finishStart = (settle) => {
-      clearTimeout(timeout);
+      if (isFinished) {
+        return;
+      }
+      isFinished = true;
+      stopTimeout();
       child.stdout.destroy();
       child.unref();
       settle();
     };
-    const timeout = setTimeout(() => {
+    const stopTimeout = startTimer(() => {
       child.kill();
       finishStart(() => reject(new Error('The preview server took too long to start.')));
     }, START_TIMEOUT_MILLISECONDS);
     child.on('error', () => {
       finishStart(() => reject(new Error('The preview server could not be started.')));
     });
+    // A server that is ready keeps running and never closes its end: its one line is read as
+    // soon as it is whole. A process that ends without one has closed it.
     child.stdout.setEncoding('utf8').on('data', (chunk) => {
       output += chunk;
-    });
-    // The process writes one line and closes its end only by ending: a server that is ready
-    // keeps running, so its line is read as soon as it is whole.
-    child.stdout.on('data', () => {
       if (output.includes('\n')) {
         finishStart(() => finishServerStart(output, { resolve, reject }));
       }
@@ -208,6 +229,12 @@ export function startServerProcess(start) {
     child.stdin.on('error', () => {});
     child.stdin.end(JSON.stringify(start));
   });
+}
+
+/** @type {import('./preview-server.mjs').TimerStarter} */
+function startRealTimer(callback, milliseconds) {
+  const timer = setTimeout(callback, milliseconds);
+  return () => clearTimeout(timer);
 }
 
 /**
@@ -274,7 +301,7 @@ async function startServer(options) {
     port: options.port,
     idleSeconds: options.idleSeconds,
   });
-  if (!ready.isRunning) {
+  if (!ready.isAlreadyRunning) {
     return { record: { port: ready.port, key }, isStarted: true };
   }
   const record = await readPreviewRecord(options.recordDirectory);
@@ -290,7 +317,7 @@ async function startServer(options) {
  * @param {PreviewRecord} record
  * @param {Waiter} wait
  */
-async function waitForPage(record, wait) {
+async function countReturnedPages(record, wait) {
   for (let turn = 0; turn < PAGE_TRY_COUNT; turn += 1) {
     await wait(PAGE_WAIT_MILLISECONDS);
     const answer = await requestPreviewServer({
@@ -315,7 +342,7 @@ async function waitForPage(record, wait) {
  * @param {ServerStart} options.start
  * @param {import('./preview-server.mjs').TimerStarter} [options.startTimer]
  */
-async function findFreeServer(port, options) {
+async function startServerOnPort(port, options) {
   try {
     return await startPreviewServer({
       key: options.start.key,
@@ -338,18 +365,22 @@ async function findFreeServer(port, options) {
  * @param {number} port
  * @param {{ recordDirectory: string, wait: Waiter }} options
  */
-async function isRecordedServerRunning(port, options) {
+async function isRecordedServerOnPort(port, options) {
   for (let turn = 0; turn < RECORD_TRY_COUNT; turn += 1) {
     const record = await readPreviewRecord(options.recordDirectory);
     const isRecorded = record !== null && record.port === port;
-    if (isRecorded) {
-      const answer = await requestPreviewServer({
+    // A record of that port whose key is not proven may be an older server's, about to be
+    // written over by the start that holds the port now: it is asked again.
+    const isProven =
+      isRecorded &&
+      (await requestPreviewServer({
         port,
         key: record.key,
         route: 'GET /state',
-        timeoutMilliseconds: REQUEST_TIMEOUT_MILLISECONDS,
-      });
-      return answer !== null;
+        timeoutMilliseconds: RECORD_REQUEST_TIMEOUT_MILLISECONDS,
+      })) !== null;
+    if (isProven) {
+      return true;
     }
     await options.wait(RECORD_WAIT_MILLISECONDS);
   }
@@ -358,9 +389,9 @@ async function isRecordedServerRunning(port, options) {
 
 /**
  * @param {string} output What the server process wrote: one line of JSON, or nothing.
- * @param {{ resolve: (ready: ServerReady) => void, reject: (error: Error) => void }} promise
+ * @param {{ resolve: (ready: ServerReady) => void, reject: (error: Error) => void }} outcome
  */
-function finishServerStart(output, promise) {
+function finishServerStart(output, outcome) {
   let ready;
   try {
     ready = JSON.parse(output);
@@ -371,13 +402,13 @@ function finishServerStart(output, promise) {
     typeof ready === 'object' &&
     ready !== null &&
     Number.isInteger(ready.port) &&
-    typeof ready.isRunning === 'boolean';
+    typeof ready.isAlreadyRunning === 'boolean';
   if (isReady) {
-    promise.resolve({ port: ready.port, isRunning: ready.isRunning });
+    outcome.resolve({ port: ready.port, isAlreadyRunning: ready.isAlreadyRunning });
     return;
   }
   const hasProblem = typeof ready?.problem === 'string';
-  promise.reject(
+  outcome.reject(
     new Error(hasProblem ? ready.problem : 'The preview server stopped before it was ready.'),
   );
 }

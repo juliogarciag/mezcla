@@ -75,7 +75,7 @@ ol {
 }
 .song {
   display: grid;
-  grid-template-columns: 28px 64px minmax(0, 1fr) auto;
+  grid-template-columns: 34px 64px minmax(0, 1fr) auto;
   gap: 4px 14px;
   align-items: center;
   padding: 12px 14px;
@@ -149,14 +149,16 @@ button.cover:hover .sign,
 }
 .credit,
 .asked,
-.status {
+.status,
+.problem {
   color: var(--soft);
   font-size: 14px;
 }
 .asked {
   font-style: italic;
 }
-.status.is-problem {
+.status,
+.problem {
   color: var(--warning);
 }
 .listen {
@@ -206,7 +208,7 @@ a {
 }
 @media (max-width: 640px) {
   .song {
-    grid-template-columns: 28px 64px minmax(0, 1fr);
+    grid-template-columns: 34px 64px minmax(0, 1fr);
   }
   .listen {
     grid-column: 1 / -1;

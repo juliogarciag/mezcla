@@ -85,27 +85,33 @@ export function isOwnHost(request, origin) {
  * @param {string} expected
  */
 export function isSameText(value, expected) {
-  const isSameLength = typeof value === 'string' && value.length === expected.length;
-  return isSameLength && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const given = Buffer.from(value);
+  const wanted = Buffer.from(expected);
+  // By bytes: two texts of as many characters can differ in bytes, which the comparison refuses.
+  return given.length === wanted.length && timingSafeEqual(given, wanted);
 }
 
 /**
- * A request's body as text, or null when it is larger than a server takes.
+ * A request's body as text, or null when it is larger than a server takes. A body that is too
+ * large is read to its end and kept nowhere, so the server can still answer the request.
  * @param {import('node:http').IncomingMessage} request
  * @param {number} maxBytes
  * @returns {Promise<string | null>}
  */
 export async function readBody(request, maxBytes) {
+  /** @type {Buffer[]} */
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > maxBytes) {
-      return null;
+    if (size <= maxBytes) {
+      chunks.push(chunk);
     }
-    chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return size > maxBytes ? null : Buffer.concat(chunks).toString('utf8');
 }
 
 /**

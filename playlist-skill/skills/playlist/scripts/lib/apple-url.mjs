@@ -82,7 +82,12 @@ function findHttpsUrl(value, isAllowedHost) {
   const hasCredentials = url.username !== '' || url.password !== '';
   const isPlainHttps = url.protocol === 'https:' && url.port === '' && !hasCredentials;
   const isAllowed = isPlainHttps && isAllowedHost(url.hostname);
-  return isAllowed ? url.href.replace(UNSAFE_CHARACTER, encodeCharacter) : null;
+  if (!isAllowed) {
+    return null;
+  }
+  // Measured again as it is handed on: letters outside ASCII are each written as several escapes.
+  const address = url.href.replace(UNSAFE_CHARACTER, encodeCharacter);
+  return address.length <= URL_MAX_LENGTH ? address : null;
 }
 
 /** @param {string} character */

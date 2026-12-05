@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { getConfigDirectory, readPreviewBrowser } from './lib/config.mjs';
 import { readPreview } from './lib/preview-list.mjs';
 import { openRecordDirectory } from './lib/preview-record.mjs';
+import { CONNECT_PORT } from './lib/connect-server.mjs';
 import {
   IDLE_SECONDS,
   openPreviewPage,
@@ -27,8 +28,8 @@ import { readInput, runScript } from './lib/script.mjs';
  *
  * Input, on standard input: { "name", "songs" }, each song as search.mjs printed it. Output, as
  * JSON: where the page is, how many songs have a clip, and whether the server was started and
- * the page opened. `--port <n>` asks for another port than 8792 and `--idle-seconds <n>` for
- * another wait than 30 minutes before the server stops by itself. Of the config it reads one
+ * the page opened. `--port <n>` asks for another port than 8792 and `--idle-seconds <n>` for a
+ * shorter wait than 30 minutes before the server stops by itself. Of the config it reads one
  * setting, which browser the page opens in, and neither the key nor the sign-in; it asks Apple
  * nothing and changes nothing in the library.
  */
@@ -85,15 +86,30 @@ function readOptions(args) {
       options.shouldStop = true;
     } else if (option === '--port') {
       position += 1;
-      options.port = readNumber(args[position], { min: 0, max: 65535 });
+      options.port = readPort(args[position]);
     } else if (option === '--idle-seconds') {
       position += 1;
-      options.idleSeconds = readNumber(args[position], { min: 1, max: 24 * 60 * 60 });
+      // Shorter than the usual wait, never longer: a server is not left running for a day.
+      options.idleSeconds = readNumber(args[position], { min: 1, max: IDLE_SECONDS });
     } else {
       throw new Error(USAGE);
     }
   }
   return options;
+}
+
+/**
+ * A port the preview may ask for: one any program may take, and not the sign-in's. 0 is any
+ * free port, which the tests use.
+ * @param {string | undefined} text
+ */
+function readPort(text) {
+  const port = readNumber(text, { min: 0, max: 65535 });
+  const isAllowed = port === 0 || (port >= 1024 && port !== CONNECT_PORT);
+  if (!isAllowed) {
+    throw new Error(USAGE);
+  }
+  return port;
 }
 
 /**

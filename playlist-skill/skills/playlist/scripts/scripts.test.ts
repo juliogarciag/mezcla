@@ -164,8 +164,13 @@ describe('preview.mjs', () => {
       ['--port'],
       ['--port', '70000'],
       ['--port', '-1'],
+      // Not a port only an administrator may take, and not the sign-in's.
+      ['--port', '1023'],
+      ['--port', '8791'],
       ['--idle-seconds', '0'],
       ['--idle-seconds', '1e3'],
+      // Shorter than the 30 minutes, never longer.
+      ['--idle-seconds', '1801'],
       ['--open'],
     ];
 
@@ -215,14 +220,15 @@ describe('preview.mjs', () => {
 
 // The server's own process: preview.mjs starts it, with the key on its standard input.
 describe('preview-server.mjs', () => {
-  it('is not run by hand: without what preview.mjs gives it, it says so in one line and ends', async () => {
+  it('is not run by hand: without what preview.mjs gives it, or with a path, it says so in one line and ends', async () => {
     const run = await makePreviewRun();
 
     const byHand = await runScriptFile('preview-server.mjs', { ...run, args: [], input: '' });
     const withPath = await runScriptFile('preview-server.mjs', {
       ...run,
       args: [fileURLToPath(import.meta.url)],
-      input: '{ "key": "short", "port": 0, "idleSeconds": 5 }',
+      // All a server needs to start: it is the path that keeps it from starting.
+      input: JSON.stringify({ key: 'k'.repeat(43), port: 0, idleSeconds: 5 }),
     });
 
     const problem = '{"problem":"preview-server.mjs is started by preview.mjs, not by hand."}\n';
@@ -266,7 +272,8 @@ async function makePreviewRun(): Promise<PreviewRun> {
   const run = {
     configDirectory,
     temporaryDirectory,
-    args: ['--no-open', '--port', '0'],
+    // A server a stopped test run left behind is gone in a minute.
+    args: ['--no-open', '--port', '0', '--idle-seconds', '60'],
     environment: { TMPDIR: temporaryDirectory },
   };
   previewRuns.push(run);

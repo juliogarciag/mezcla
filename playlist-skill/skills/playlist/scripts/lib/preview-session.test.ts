@@ -1,7 +1,9 @@
+import { EventEmitter } from 'node:events';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -14,6 +16,7 @@ import {
   PREVIEW_PORT,
   runPreviewServer,
   showPreview,
+  startServerProcess,
   stopPreview,
 } from './preview-session.mjs';
 
@@ -96,9 +99,10 @@ describe('showPreview', () => {
   });
 
   it('gives a page left open the time to find the new server on the old port, and opens no second one', async () => {
-    const port = await findFreePort();
-    const session = await makeSession({ port });
+    const session = await makeSession();
     const first = await showPreview(PREVIEW, session.options);
+    // The port the first server got is the one the next is to ask for.
+    session.options.port = Number(new URL(first.pageUrl).port);
     await session.servers[0]?.stop();
     // The page left open comes back while the script waits for it.
     session.handleWait = async () => {
@@ -114,9 +118,9 @@ describe('showPreview', () => {
   });
 
   it('opens the page when none came back to the new server in time', async () => {
-    const port = await findFreePort();
-    const session = await makeSession({ port });
-    await showPreview(PREVIEW, session.options);
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    session.options.port = Number(new URL(first.pageUrl).port);
     await session.servers[0]?.stop();
 
     const second = await showPreview(PREVIEW, session.options);
@@ -167,6 +171,13 @@ describe('showPreview', () => {
   it('runs one server when two starts come at once: the second steps aside and uses the first', async () => {
     const port = await findFreePort();
     const session = await makeSession({ port });
+    // The start that finds the port taken waits for as long as the other takes to write its
+    // record, however loaded the machine is: no count of turns stands in for that.
+    session.handleStartWait = async () => {
+      while ((await readPreviewRecord(session.recordDirectory)) === null) {
+        await waitBriefly();
+      }
+    };
 
     const reports = await Promise.all([
       showPreview(PREVIEW, session.options),
@@ -190,6 +201,19 @@ describe('showPreview', () => {
     await expect(showPreview(unreadable, session.options)).rejects.toThrow(
       'The preview needs a "name"',
     );
+  });
+
+  it('starts no second server for a list the running one refuses in words', async () => {
+    const session = await makeSession();
+    await showPreview(PREVIEW, session.options);
+    const tooLarge = { name: 'x'.repeat(4 * 1024 * 1024), songs: [] } as unknown as typeof PREVIEW;
+
+    await expect(showPreview(tooLarge, session.options)).rejects.toThrow(
+      'The list is too large to show.',
+    );
+
+    expect(session.starts).toHaveLength(1);
+    expect((await readState(session))?.name).toBe('Sunday, slowly');
   });
 
   it('prints no key: the report holds none', async () => {
@@ -218,9 +242,39 @@ describe('runPreviewServer', () => {
       idleSeconds: IDLE_SECONDS,
     });
 
-    expect(ready.isRunning).toBe(false);
+    expect(ready.isAlreadyRunning).toBe(false);
     expect(ready.port).toBeGreaterThan(other.port);
-    expect(other.requests).toEqual(['GET /state']);
+    // Asked each time, in case its record was about to be written: it never proved the key.
+    expect(other.requests).toEqual(Array.from({ length: 10 }, () => 'GET /state'));
+  });
+
+  it('steps aside for a start that holds the port and has not written its record yet', async () => {
+    const session = await makeSession();
+    const key = makePreviewKey();
+    const first = await runPreviewServer({
+      start: { key, port: 0, idleSeconds: IDLE_SECONDS },
+      recordDirectory: session.recordDirectory,
+      wait: waitBriefly,
+    });
+    session.servers.push(...(first.server === null ? [] : [first.server]));
+    // The record still an older server's, on the same port, as when the first start has the
+    // port and has yet to write its own.
+    await writePreviewRecord(session.recordDirectory, { port: first.port, key: makePreviewKey() });
+    let waitCount = 0;
+
+    const second = await runPreviewServer({
+      start: { key: makePreviewKey(), port: first.port, idleSeconds: IDLE_SECONDS },
+      recordDirectory: session.recordDirectory,
+      wait: async () => {
+        waitCount += 1;
+        if (waitCount === 3) {
+          await writePreviewRecord(session.recordDirectory, { port: first.port, key });
+        }
+      },
+    });
+
+    expect(second).toEqual({ port: first.port, isAlreadyRunning: true, server: null });
+    expect(waitCount).toBe(3);
   });
 
   it('stops the server it started when where it is cannot be recorded', async () => {
@@ -243,6 +297,70 @@ describe('runPreviewServer', () => {
   it('asks for port 8792 first and stops after 30 minutes, unless told otherwise', () => {
     expect(PREVIEW_PORT).toBe(8792);
     expect(IDLE_SECONDS).toBe(1800);
+  });
+});
+
+describe('startServerProcess', () => {
+  const start = { key: makePreviewKey(), port: 0, idleSeconds: IDLE_SECONDS };
+
+  it('starts the server’s script with the key on its standard input, never on its command line', async () => {
+    const process = makeProcess();
+
+    const starting = startServerProcess(start, process.options);
+    process.child.stdout.write('{"port":8792,"isAlreadyRunning":false}\n');
+
+    expect(await starting).toEqual({ port: 8792, isAlreadyRunning: false });
+    expect(process.calls).toHaveLength(1);
+    expect(process.calls[0]?.args).toEqual([
+      expect.stringMatching(/playlist\/scripts\/preview-server\.mjs$/),
+    ]);
+    expect(process.calls[0]?.settings).toEqual({
+      detached: true,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    expect(JSON.stringify(process.calls)).not.toContain(start.key);
+    expect(JSON.parse(process.readInput())).toEqual(start);
+    // Let go of, so the command ends while the server goes on.
+    expect(process.child.isReleased).toBe(true);
+    expect(process.child.isKilled).toBe(false);
+    expect(process.timers.every((timer) => timer.isStopped)).toBe(true);
+  });
+
+  it('says what the server says stopped it, and says so when it said nothing', async () => {
+    const withProblem = makeProcess();
+    const silent = makeProcess();
+    const unreadable = makeProcess();
+
+    const first = startServerProcess(start, withProblem.options);
+    withProblem.child.stdout.write('{"problem":"Ports 8792 to 8801 are taken."}\n');
+    const second = startServerProcess(start, silent.options);
+    silent.child.stdout.end();
+    const third = startServerProcess(start, unreadable.options);
+    unreadable.child.stdout.write('{"port":"8792"}\n');
+
+    await expect(first).rejects.toThrow('Ports 8792 to 8801 are taken.');
+    await expect(second).rejects.toThrow('The preview server stopped before it was ready.');
+    await expect(third).rejects.toThrow('The preview server stopped before it was ready.');
+  });
+
+  it('says so when the process cannot be started', async () => {
+    const process = makeProcess();
+
+    const starting = startServerProcess(start, process.options);
+    process.child.emit('error', new Error('spawn ENOENT'));
+
+    await expect(starting).rejects.toThrow('The preview server could not be started.');
+  });
+
+  it('gives up on a server that says nothing in 30 seconds, and ends it', async () => {
+    const process = makeProcess();
+
+    const starting = startServerProcess(start, process.options);
+    expect(process.timers.map((timer) => timer.milliseconds)).toEqual([30_000]);
+    process.timers[0]?.finish();
+
+    await expect(starting).rejects.toThrow('The preview server took too long to start.');
+    expect(process.child.isKilled).toBe(true);
   });
 });
 
@@ -322,6 +440,8 @@ interface Session {
   // Every wait the script asked for. Time does not pass: `handleWait` is what happens meanwhile.
   waits: number[];
   handleWait: () => Promise<void>;
+  // What happens while a start that found its port taken waits for the other start's record.
+  handleStartWait: () => Promise<void>;
   pages: { stop: () => Promise<void> }[];
 }
 
@@ -339,6 +459,43 @@ const PREVIEW = readPreview(
     ],
   }),
 );
+
+// A server process that is not one: the test says what it writes and when.
+function makeProcess() {
+  const input: string[] = [];
+  const stdin = new PassThrough();
+  stdin.setEncoding('utf8').on('data', (chunk) => input.push(String(chunk)));
+  const child = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout: new PassThrough(),
+    isKilled: false,
+    isReleased: false,
+    ['kill']: () => {
+      child.isKilled = true;
+      return true;
+    },
+    ['unref']: () => {
+      child.isReleased = true;
+    },
+  });
+  const calls: { command: string; args: unknown; settings: unknown }[] = [];
+  const timers: { milliseconds: number; isStopped: boolean; finish: () => void }[] = [];
+  type StartOptions = NonNullable<Parameters<typeof startServerProcess>[1]>;
+  const options: StartOptions = {
+    spawnProcess: ((command: string, args: unknown, settings: unknown) => {
+      calls.push({ command, args, settings });
+      return child;
+    }) as unknown as StartOptions['spawnProcess'],
+    startTimer: (callback, milliseconds) => {
+      const timer = { milliseconds, isStopped: false, finish: callback };
+      timers.push(timer);
+      return () => {
+        timer.isStopped = true;
+      };
+    },
+  };
+  return { child, calls, timers, options, readInput: () => input.join('') };
+}
 
 const sessions: Session[] = [];
 const otherServers: Server[] = [];
@@ -359,6 +516,7 @@ async function makeSession(
     openedPages: [],
     waits: [],
     handleWait: async () => {},
+    handleStartWait: waitBriefly,
     pages: [],
     options: {
       recordDirectory,
@@ -368,11 +526,15 @@ async function makeSession(
       startServerProcess: async (start) => {
         session.starts.push(start);
         // A wait of its own: a start that looks for another's record is not the script waiting.
-        const ready = await runPreviewServer({ start, recordDirectory, wait: waitBriefly });
+        const ready = await runPreviewServer({
+          start,
+          recordDirectory,
+          wait: () => session.handleStartWait(),
+        });
         if (ready.server !== null) {
           session.servers.push(ready.server);
         }
-        return { port: ready.port, isRunning: ready.isRunning };
+        return { port: ready.port, isAlreadyRunning: ready.isAlreadyRunning };
       },
       openPage: async (pageUrl) => {
         session.openedPages.push(pageUrl);
@@ -385,7 +547,7 @@ async function makeSession(
   return session;
 }
 
-// Lets the other start in the same process get to writing its record.
+// One turn of the event loop, for whatever else runs in this process to go on.
 function waitBriefly(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }

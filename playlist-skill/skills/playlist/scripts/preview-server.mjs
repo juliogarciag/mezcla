@@ -15,7 +15,14 @@ import { readInput } from './lib/script.mjs';
  * for `idleSeconds`, or until `preview.mjs --stop`. It reads no config and asks Apple nothing.
  */
 
+const BY_HAND_PROBLEM = 'preview-server.mjs is started by preview.mjs, not by hand.';
+
 async function runServer() {
+  // Nothing on its command line: what it is started with comes on standard input only.
+  const hasArguments = process.argv.length > 2;
+  if (hasArguments) {
+    throw new Error(BY_HAND_PROBLEM);
+  }
   const start = readStart(await readInput());
   const recordDirectory = await openRecordDirectory({
     temporaryDirectory: tmpdir(),
@@ -23,7 +30,7 @@ async function runServer() {
     userId: process.getuid?.() ?? null,
   });
   const ready = await runPreviewServer({ start, recordDirectory, wait });
-  console.log(JSON.stringify({ port: ready.port, isRunning: ready.isRunning }));
+  console.log(JSON.stringify({ port: ready.port, isAlreadyRunning: ready.isAlreadyRunning }));
   if (ready.server !== null) {
     await ready.server.stopped;
   }
@@ -46,7 +53,7 @@ function readStart(text) {
     Number.isInteger(start.idleSeconds) &&
     start.idleSeconds > 0;
   if (!isStart) {
-    throw new Error('preview-server.mjs is started by preview.mjs, not by hand.');
+    throw new Error(BY_HAND_PROBLEM);
   }
   return { key: start.key, port: start.port, idleSeconds: start.idleSeconds };
 }

@@ -1,22 +1,28 @@
 // The preview page's script: draws one card a song from the lists its own server sends, and
 // plays Apple's clip of a song when its button is pressed. A new list changes the page in place:
-// a card whose song stayed is kept as it is, with its clip playing on or paused where it was.
-// The page sends nothing: it only listens to the stream of lists on its own origin.
+// a card whose song stayed keeps its clip, playing on or paused where it was, whatever else on
+// the card changed. The page sends nothing: it only listens to the stream of lists on its own
+// origin.
 //
 // Every text is written as text, never as markup, and the clips are not in the page's tree, so
-// moving a card never touches one.
+// moving or redrawing a card never touches one.
 
 const RETRY_MILLISECONDS = 2000;
 // A song's page is a link only on Apple Music's own site: the server checks this too.
 const SONG_PAGE_START = 'https://music.apple.com/';
-const LIVE_NOTE = '';
 const AWAY_NOTE =
   'This is the last list the page was sent. It follows the conversation again with the next change made there.';
+// What Apple's clips are: AAC in an MPEG-4 file.
+const CLIP_TYPE = 'audio/mp4; codecs="mp4a.40.2"';
 const UNPLAYABLE_NOTE =
-  'This browser could not play the clip. If no clip plays here, open this page in Safari.';
-const FAILED_NOTE = 'The clip did not load. Press play to try again.';
-// What a media error's code says when the browser cannot decode the clip or take its address.
-const UNPLAYABLE_CODES = [3, 4];
+  'This browser cannot play Apple’s clips. Open this page in Safari to listen.';
+const FAILED_NOTE =
+  'The clip did not load: the connection dropped, or its address no longer works. Press play to try again.';
+// The code of a media error for a clip that loaded and could not be decoded.
+const DECODE_ERROR_CODE = 3;
+// Drawn as text, never as an emoji.
+const PLAY_SIGN = '▶\uFE0E';
+const PAUSE_SIGN = '❚❚';
 
 const nameElement = document.getElementById('name');
 const summaryElement = document.getElementById('summary');
@@ -25,38 +31,70 @@ const listElement = document.getElementById('songs');
 
 // The cards on the page, by their song's key.
 const cards = new Map();
+// The stream of lists, and the wait for the next try while there is none.
+let stream = null;
+let retryTimer = null;
+let isAway = false;
 
 connectStream();
+// A page in the background has its waits stretched by the browser: coming back to it tries at
+// once.
+document.addEventListener('visibilitychange', handleReturn);
+window.addEventListener('focus', handleReturn);
+window.addEventListener('online', handleReturn);
 
 function connectStream() {
-  const stream = new EventSource('/events');
-  stream.addEventListener('open', () => {
+  clearTimeout(retryTimer);
+  retryTimer = null;
+  const newStream = new EventSource('/events');
+  stream = newStream;
+  newStream.addEventListener('open', () => {
     showConnection(true);
   });
-  stream.addEventListener('list', (event) => {
+  newStream.addEventListener('list', (event) => {
     showList(JSON.parse(event.data));
   });
-  stream.addEventListener('error', () => {
+  newStream.addEventListener('error', () => {
+    const isCurrent = stream === newStream;
+    if (!isCurrent) {
+      return;
+    }
     // The browser's own retry gives up after some failures; this one goes on, so a server that
     // was started again finds the page.
-    stream.close();
+    newStream.close();
+    stream = null;
     showConnection(false);
-    setTimeout(connectStream, RETRY_MILLISECONDS);
+    retryTimer = setTimeout(connectStream, RETRY_MILLISECONDS);
   });
 }
 
+function handleReturn() {
+  const isWaiting = retryTimer !== null;
+  if (isWaiting) {
+    connectStream();
+  }
+}
+
+// Written only when it changes: a line that is read aloud is not read again every two seconds.
 function showConnection(isLive) {
-  connectionElement.textContent = isLive ? LIVE_NOTE : AWAY_NOTE;
+  const isChanged = isAway === isLive;
+  if (!isChanged) {
+    return;
+  }
+  isAway = !isLive;
+  connectionElement.textContent = isLive ? '' : AWAY_NOTE;
   connectionElement.className = isLive ? 'connection' : 'connection is-away';
 }
 
 // Makes the page show a list: cards whose song left are taken out and their clips stopped, new
 // songs get a card, and every card is put at its place. A card whose song is unchanged is not
-// touched beyond its number.
+// touched beyond its number, and one whose song stayed with the same clip is drawn again around
+// it.
 function showList(list) {
   document.title = `${list.name} · Mezcla preview`;
   nameElement.textContent = list.name;
   summaryElement.textContent = list.summary;
+  const focusedCard = findFocusedCard();
   const keptKeys = new Set(list.songs.map((song) => song.key));
   for (const card of [...cards.values()]) {
     if (!keptKeys.has(card.key)) {
@@ -71,20 +109,53 @@ function showList(list) {
       listElement.insertBefore(card.element, elementInPlace);
     }
   });
+  keepFocus(focusedCard);
 }
 
-// The card of a song: the one on the page when it shows the same thing, a new one otherwise.
+// The card the keyboard is on, when it is on one.
+function findFocusedCard() {
+  const focusedElement = document.activeElement;
+  for (const card of cards.values()) {
+    if (card.element.contains(focusedElement)) {
+      return card;
+    }
+  }
+  return null;
+}
+
+// Moving or redrawing a card takes the keyboard off it: it is put back on the card's button.
+function keepFocus(card) {
+  const isShown = card !== null && cards.get(card.key) === card;
+  const isLost = isShown && !card.element.contains(document.activeElement);
+  const canFocus = isLost && card.clipUrl !== null;
+  if (canFocus) {
+    card.coverElement.focus();
+  }
+}
+
+// The card of a song: the one on the page when it shows the same thing, the same one drawn
+// again when only what it says changed, and a new one otherwise.
 function takeCard(song) {
   const content = JSON.stringify(song);
   const shownCard = cards.get(song.key);
-  const isShown = shownCard !== undefined && shownCard.content === content;
-  if (isShown) {
+  if (shownCard === undefined) {
+    return addCard(song, content);
+  }
+  if (shownCard.content === content) {
     return shownCard;
   }
-  if (shownCard !== undefined) {
-    removeCard(shownCard);
+  const hasSameClip = shownCard.clipUrl === song.clipUrl;
+  if (hasSameClip) {
+    writeCard(shownCard, song, content);
+    return shownCard;
   }
-  const card = buildCard(song, content);
+  removeCard(shownCard);
+  return addCard(song, content);
+}
+
+function addCard(song, content) {
+  const card = { key: song.key, clip: null, element: document.createElement('li') };
+  writeCard(card, song, content);
   cards.set(song.key, card);
   return card;
 }
@@ -95,24 +166,25 @@ function removeCard(card) {
   cards.delete(card.key);
 }
 
-function buildCard(song, content) {
-  const card = {
-    key: song.key,
-    content,
-    title: song.title,
-    clipUrl: song.clipUrl,
-    clip: null,
-    element: buildElement('li', song.isMissing ? 'song is-missing' : 'song', ''),
-    positionElement: buildElement('span', 'position', ''),
-    coverElement: buildElement(song.clipUrl === null ? 'div' : 'button', 'cover', ''),
-    signElement: buildElement('span', 'sign', '▶'),
-    statusElement: buildElement('p', 'status', findStatus(song)),
-    progressElement: buildElement('progress', '', ''),
-    timeElement: buildElement('span', 'time', ''),
-  };
+// Fills a card's element with what a song says. The card's clip, when it has one, is not
+// touched: what it is doing is shown again on the new button and bar.
+function writeCard(card, song, content) {
+  card.content = content;
+  card.title = song.title;
+  card.clipUrl = song.clipUrl;
+  card.isMissing = song.isMissing;
+  card.positionElement = buildElement('span', 'position', '');
+  card.coverElement = buildElement(song.clipUrl === null ? 'div' : 'button', 'cover', '');
+  card.signElement = buildElement('span', 'sign', PLAY_SIGN);
+  card.problemElement = buildElement('p', 'problem', '');
+  card.progressElement = buildElement('progress', '', '');
+  card.timeElement = buildElement('span', 'time', '');
   if (song.coverUrl !== null) {
     const image = buildElement('img', '', '');
     image.alt = '';
+    // A long list asks Apple only for the covers that are in view.
+    image.loading = 'lazy';
+    image.decoding = 'async';
     image.src = song.coverUrl;
     card.coverElement.append(image);
   }
@@ -124,18 +196,27 @@ function buildCard(song, content) {
   if (song.asked !== null) {
     aboutElement.append(buildElement('p', 'asked', song.asked));
   }
-  card.statusElement.setAttribute('role', 'status');
-  aboutElement.append(card.statusElement);
+  const status = findStatus(song);
+  if (status !== '') {
+    aboutElement.append(buildElement('p', 'status', status));
+  }
   const listen = buildElement('div', 'listen', '');
   if (song.clipUrl !== null) {
+    // Read aloud when it changes: it only ever says that a clip did not play.
+    card.problemElement.setAttribute('role', 'status');
+    aboutElement.append(card.problemElement);
     addPlayer(card, listen);
   }
   const hasSongPage = song.songUrl !== null && song.songUrl.startsWith(SONG_PAGE_START);
   if (hasSongPage) {
     listen.append(buildSongLink(song));
   }
-  card.element.append(card.positionElement, card.coverElement, aboutElement, listen);
-  return card;
+  card.element.replaceChildren(card.positionElement, card.coverElement, aboutElement, listen);
+  const isPlaying = card.clip !== null && !card.clip.paused;
+  showPlaying(card, isPlaying);
+  if (card.clip !== null) {
+    showProgress(card, card.clip);
+  }
 }
 
 // What a card says in place of a player.
@@ -158,7 +239,6 @@ function addPlayer(card, listen) {
   card.progressElement.value = 0;
   card.progressElement.setAttribute('aria-label', `How far the clip of ${card.title} has played`);
   listen.append(card.progressElement, card.timeElement);
-  showPlaying(card, false);
 }
 
 function buildSongLink(song) {
@@ -216,6 +296,7 @@ function takeClip(card) {
   });
   clip.addEventListener('ended', () => {
     clip.currentTime = 0;
+    showPlaying(card, false);
     showProgress(card, clip);
   });
   clip.addEventListener('error', () => {
@@ -247,25 +328,36 @@ function handleClipProblem(card, clip, problem) {
   if (!isFailure) {
     return;
   }
-  const isUnplayable =
-    problem !== null &&
-    (problem.name === 'NotSupportedError' || UNPLAYABLE_CODES.includes(problem.code));
+  // A browser gives one and the same error for a clip it cannot decode and for an address that
+  // did not answer. So the browser is asked what it can play: only when it says it cannot play
+  // this kind, or when a clip that did load would not decode, is the browser named as the cause.
+  const canDecode = clip.canPlayType(CLIP_TYPE) !== '';
+  const isUndecoded = problem !== null && problem.code === DECODE_ERROR_CODE;
+  const isUnplayable = !canDecode || isUndecoded;
   stopClip(card);
   showPlaying(card, false);
   showProblem(card, isUnplayable ? UNPLAYABLE_NOTE : FAILED_NOTE);
 }
 
 function showProblem(card, note) {
-  card.statusElement.textContent = note;
-  card.statusElement.className = note === '' ? 'status' : 'status is-problem';
+  card.problemElement.textContent = note;
 }
 
+// The label says what a press does, so it changes with the clip and nothing else marks the state.
 function showPlaying(card, isPlaying) {
   const action = isPlaying ? 'Pause' : 'Play';
-  card.signElement.textContent = isPlaying ? '❚❚' : '▶';
-  card.coverElement.setAttribute('aria-label', `${action} the clip of ${card.title}`);
-  card.coverElement.setAttribute('aria-pressed', String(isPlaying));
-  card.element.className = isPlaying ? 'song is-playing' : 'song';
+  card.signElement.textContent = isPlaying ? PAUSE_SIGN : PLAY_SIGN;
+  if (card.clipUrl !== null) {
+    card.coverElement.setAttribute('aria-label', `${action} the clip of ${card.title}`);
+  }
+  card.element.className = buildCardClass(card, isPlaying);
+}
+
+function buildCardClass(card, isPlaying) {
+  if (card.isMissing) {
+    return 'song is-missing';
+  }
+  return isPlaying ? 'song is-playing' : 'song';
 }
 
 function showProgress(card, clip) {

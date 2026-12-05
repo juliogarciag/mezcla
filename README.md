@@ -1,6 +1,6 @@
 # Mezcla
 
-A Claude Code skill that builds a playlist with you in conversation and saves it to Apple Music. Claude picks and revises the songs; a few small scripts look them up in Apple Music's catalog, let you listen to them before anything is saved, and save the playlist into a `mezcla` folder of your library. There is no server and nothing to deploy: your Apple key and your Apple Music sign-in stay on your machine and go to Apple only.
+A Claude Code skill that builds a playlist with you in conversation and saves it to Apple Music. Claude picks and revises the songs; a few small scripts look them up in Apple Music's catalog, let you listen to them before anything is saved, and save the playlist into a `mezcla` folder of your library. There is no server of ours and nothing to deploy: your Apple key and your Apple Music sign-in stay on your machine and go to Apple only.
 
 ## What you need
 
@@ -50,9 +50,9 @@ Ask Claude Code for a playlist ("make me a playlist for a slow Sunday"), or type
 
 To hear the list before it is saved, Claude opens a preview page once the list is matched: one card a song, with its cover, title, artist and album, and a link to it in Apple Music. The cover is the play button for Apple's clip of the song, about 30 seconds: it pauses and resumes, shows how far the clip has played, and stops whichever other clip was playing. Songs with no match or no clip say so on their card. Say in the conversation what to change, and the page that is open changes in place: no new tab, no reload, and a clip that is playing goes on when its song is still in the list.
 
-The page is served from your own machine. The first time, a script starts a small server in the background on `http://localhost:8792/`; it listens on loopback only, takes a list only from the skill's own script, holds none of your keys, and stops by itself 30 minutes after the last change. The next change starts it again, and a page left open finds it. Starting it and sending it lists is pre-approved, like the search, so Claude does both without asking. The page loads nothing but Apple's clips and covers and sends nothing back.
+The page is served from your own machine. The first time, a script starts a small server in the background on `http://localhost:8792/`; it listens on loopback only, takes a list only from a program that proves it holds a key the skill made for that server and keeps in a file only you can read, holds none of your Apple keys, and stops by itself 30 minutes after the last change. The next change starts it again, and a page left open finds it. Starting it and sending it lists is pre-approved, like the search, so Claude does both without asking. The page loads nothing but Apple's clips and covers and sends nothing back.
 
-In the Claude desktop app, Claude opens the page in the app's own browser pane, next to the conversation. In a terminal session the script opens it in Safari, because Apple's clips do not play in every browser; to have it open in your default browser instead, add `"previewBrowser": "default"` to `~/.config/mezcla/config.jsonc`; a card says so when the browser could not play its clip. Apple does not say how long a clip's address keeps working, so a list picked up another day is matched again.
+In the Claude desktop app, Claude opens the page in the app's own browser pane, next to the conversation. In a terminal session the script opens it in Safari, because Apple's clips do not play in every browser; to have it open in your default browser instead, add `"previewBrowser": "default"` to `~/.config/mezcla/config.jsonc`. When a clip does not play, its card says whether the browser cannot play Apple's clips or the clip did not load. Apple does not say how long a clip's address keeps working, so a list picked up another day is matched again.
 
 The save is the one step the skill does not pre-approve, so Claude Code asks you before it runs, unless your own permission settings already allow it.
 
@@ -65,7 +65,7 @@ They are in `playlist-skill/skills/playlist/scripts/`, plain `.mjs` that Node ru
 | `connect.mjs` | The one-time sign-in. `--port <n>` (8791), `--no-open`. |
 | `check.mjs` | Whether Apple accepts the key and the sign-in. It changes nothing at Apple, and its output holds no secret. |
 | `search.mjs` | Songs as JSON on standard input, catalog matches as JSON out. `--alternatives` lists other results for every song. |
-| `preview.mjs` | A name and the matched songs as JSON on standard input, shown on the page to listen to them on. It starts the page's server when none runs and opens the page when none is open. `--no-open` opens nothing, `--stop` stops the server, `--port <n>` (8792) and `--idle-seconds <n>` (1800) change where it listens and how long it waits. It asks Apple nothing and reads neither the key nor the sign-in. |
+| `preview.mjs` | A name and the matched songs as JSON on standard input, shown on the page to listen to them on. It starts the page's server when none runs and opens the page when none is open. `--no-open` opens nothing, `--stop` stops the server, `--port <n>` (8792; 1024 to 65535, not 8791) and `--idle-seconds <n>` (1800 at most) change where it listens and how long it waits. It asks Apple nothing and reads neither the key nor the sign-in. |
 | `preview-server.mjs` | The page's server, as a process of its own. `preview.mjs` starts it; it is not run by hand. |
 | `save.mjs` | A name and catalog ids as JSON on standard input, a playlist in the `mezcla` folder. |
 

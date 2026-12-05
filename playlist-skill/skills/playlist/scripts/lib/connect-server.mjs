@@ -22,6 +22,9 @@ const PAGE_DIRECTORY = new URL('../page/', import.meta.url);
 const BODY_MAX_BYTES = 16 * 1024;
 const PROBLEM_MAX_LENGTH = 500;
 
+/** The sign-in's own port: one port, so the browser sees the same site each time. */
+export const CONNECT_PORT = 8791;
+
 /**
  * @typedef {object} ConnectServer
  * @property {string} url The address of the sign-in page.
@@ -118,7 +121,7 @@ export async function startConnectServer(options) {
   } catch (error) {
     if (error instanceof PortTakenError) {
       throw new Error(
-        `Port ${options.port} is taken on this machine: another connect.mjs may still be waiting. Stop it, or pass --port <n>.`,
+        `Port ${error.port} is taken on this machine: another connect.mjs may still be waiting. Stop it, or pass --port <n>.`,
         { cause: error },
       );
     }

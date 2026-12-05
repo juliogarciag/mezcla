@@ -23,5 +23,13 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["app", "tools", "worker.ts", "worker.test.ts", "eslint.config.js", "vitest.config.ts"]
+  "include": [
+    "app",
+    "tools",
+    "playlist-skill",
+    "worker.ts",
+    "worker.test.ts",
+    "eslint.config.js",
+    "vitest.config.ts"
+  ]
 }

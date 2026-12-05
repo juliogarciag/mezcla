@@ -2,6 +2,8 @@
 
 Mezcla is a public web app that turns a prompt into an Apple Music playlist. Anyone can use it with their own Anthropic API key, kept in their browser's local storage; people holding an invite code use the owner's key, up to 20 playlists a day per code. The repository holds the stack (Remix 3 on a Cloudflare Worker, a D1 database, sessions, and code that runs in the browser), the gate (invite codes with a daily quota, and the visitor's own key in local storage: `docs/decisions/0002-access-is-an-invite-on-the-session-or-a-key-in-the-browser.md`) and the playlist builder (Claude picks the songs; the browser finds them in Apple Music and saves the playlist: `docs/decisions/0003-the-browser-talks-to-apple-and-the-server-only-signs-and-counts.md`). Nothing has been created on Cloudflare: `wrangler.jsonc` holds a placeholder for the production database.
 
+Next to the web app, and sharing nothing with it at run time, is the playlist skill (`playlist-skill/`): a Claude Code plugin where Claude Code picks the songs in conversation and local scripts sign in to Apple Music, search the catalog and save the playlist, with the user's own Apple key and no server (`docs/decisions/0004-the-playlist-skill-runs-on-the-users-machine-with-their-own-apple-key.md`).
+
 This file describes the structure the repository has and is growing into. Correct it in the same PR whenever what you build differs from what it says.
 
 **Development process**
@@ -70,6 +72,11 @@ tools/browser-bundle.js         Bundles the `public/` folders. `tools/build-brow
 tools/test-database.ts          The local D1 that tests run on, with every migration applied.
 tools/invite.ts                 The owner's scripts that create, list and revoke invites (`pnpm invite:*`).
 tools/invite-commands.ts        The SQL those scripts run: the only SQL outside `app/data/` and `migrations/` but tests'.
+playlist-skill/                 The playlist skill, a Claude Code plugin (`.claude-plugin/plugin.json`, `README.md`).
+playlist-skill/skills/playlist/ `SKILL.md`: how Claude runs a playlist session. `scripts/`: `connect.mjs`, `check.mjs`,
+                                `search.mjs` and `save.mjs`, thin over `scripts/lib/`; `scripts/page/` is the sign-in
+                                page, the skill's only code for a browser.
+.claude-plugin/marketplace.json Lists the skill, so it installs as a plugin from this repository.
 docs/decisions/                 Architecture decision records.
 tools/verification-template/    The maintained starting point for a ticket's verification scripts.
 ```
@@ -106,9 +113,22 @@ Each rule ends by naming what enforces it.
 
 State the browser cannot see is read from the local D1: `pnpm wrangler d1 execute mezcla --local --command "..."`, or `readDatabase(sql)` in a verification script.
 
+**The playlist skill (non-negotiable)**
+
+The rules above are the web app's. These are the skill's; ADR 4 has the reasons.
+
+- The skill imports nothing from `app/` and `app/` nothing from it. Its scripts are plain `.mjs` with no dependency and no build, so Node runs an installed copy as it is (reviews check).
+- No agent reads, prints, copies or looks for what is in `~/.config/mezcla/`: the user's Apple key (`config.jsonc`, `private-key.p8`) and their Apple Music sign-in (`user-token.json`). The user fills in the config and runs every step that reaches real Apple. Tests work in a temporary folder (passed to the functions, or as `MEZCLA_CONFIG_DIR` to a script they run, as a dry run does), sign with a key generated on the spot and answer for Apple with `scripts/lib/apple-stub.ts`: no test reaches Apple (reviews check).
+- The Music User Token leaves the machine in `scripts/lib/apple-music-api.mjs` only, for `api.music.apple.com` only, on a request that follows no redirect; the developer token goes there and to the local sign-in page. Neither is stored in the repository, and the developer token is stored nowhere (`scripts/lib/apple-music-api.test.ts`, `scripts/lib/catalog-search.test.ts`, `scripts/lib/library.test.ts`).
+- No script writes a secret to its output: not the key, not a token, not the Team ID or the Key ID. A message names the file and the field (`scripts/lib/config.test.ts`, `scripts/lib/developer-token.test.ts`, `scripts/scripts.test.ts`; reviews check).
+- `search.mjs` says of every match whether its title and its artist are the ones asked for, and `SKILL.md` has Claude raise each one that is not: a wrong song is never saved unseen (`scripts/lib/catalog-search.test.ts`; reviews check `SKILL.md`).
+- `save.mjs` is the only script that changes the user's library and `SKILL.md` does not pre-approve it. `search.mjs` and `save.mjs` take their input on standard input only, and no script opens a path from its command line: the scripts read the config folder, the key file the config names and the skill's own sign-in page (`scripts/scripts.test.ts` for a path given to `search.mjs`; reviews check the rest).
+- The sign-in server listens on both loopback addresses and nowhere else, takes a token only from its own origin with the value it put in the page, and serves the page with no `Referrer-Policy`, which Apple's sign-in window needs (`scripts/lib/connect-server.test.ts`).
+- The skill is verified by its tests and by the owner running it against real Apple. A dev server on a pinned port and the debug handle do not apply to it; the PR says what the owner ran.
+
 **Naming**
 
-A name is read on one line of a diff by someone who cannot jump to where it is declared. The line a name stands on must be enough to know what kind of thing it is and whose it is. Lint enforces the first five, in `app/`, `worker.ts` and `tools/`; the second needs types, so it holds for TypeScript only.
+A name is read on one line of a diff by someone who cannot jump to where it is declared. The line a name stands on must be enough to know what kind of thing it is and whose it is. Lint enforces the first five, in `app/`, `worker.ts`, `tools/` and `playlist-skill/`; the second needs types, so it holds for TypeScript only.
 
 - Every function's name starts with a verb from the `VERBS` list in `eslint.config.js`: `getUser`, `buildQuery`, `isExpired`. A new verb is added there in the PR that needs it. Remix names two kinds of function itself: a component is a noun in PascalCase (`HomePage`), and a controller's actions are keyed by the names of their routes (`home`). `get` reads what is already there, `find` may return nothing, `build` and `make` put something together from arguments, `create` makes something that lives on and keeps state, `is`/`has`/`can`/`should` answer yes or no.
 - A boolean's name says it is one: `isReady`, `hasLoaded`, never `ready` or `loaded`.
@@ -135,7 +155,7 @@ A name is read on one line of a diff by someone who cannot jump to where it is d
 
 **Tests**
 
-- Tests sit next to the code as `*.test.ts` and run headless.
+- Tests sit next to the code as `*.test.ts` and run headless. The skill's are next to its scripts and import the `.mjs` they test.
 - The app is tested through its router: build it with `createAppRouter` on `createTestDatabase()` from `tools/test-database.ts` (a local Miniflare D1 with every migration applied) and call `router.fetch`. Nothing is mocked below the router.
 - A `public/` module with logic of its own that needs no page is tested by itself, with the browser's `fetch` and `localStorage` stubbed (`app/actions/public/playlist-requests.test.ts`).
 - Static assets are not served by `router.fetch`, and no test runs a browser: that a component hydrates is verified by driving the real app. What the build writes is tested by building it (`tools/browser-bundle.test.ts`).

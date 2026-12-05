@@ -263,8 +263,13 @@ export default defineConfig([
   ...tseslint.configs.recommended,
   {
     // The root config files and the verification template run in Node.
-    files: ['*.js', '*.ts', 'tools/**/*.{js,mjs,ts}'],
+    files: ['*.js', '*.ts', 'tools/**/*.{js,mjs,ts}', 'playlist-skill/**/*.{mjs,ts}'],
     languageOptions: { globals: globals.node },
+  },
+  {
+    // The skill's sign-in page: the one part of it that runs in a browser.
+    files: ['playlist-skill/**/page/*.js'],
+    languageOptions: { globals: globals.browser, sourceType: 'script' },
   },
   {
     // A verification script hands functions to Playwright that run in the page.
@@ -295,7 +300,13 @@ export default defineConfig([
     rules: { 'no-restricted-globals': ['error', ...NODE_GLOBALS, ...PAGE_GLOBALS] },
   },
   {
-    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.{js,mjs,ts}'],
+    files: [
+      'worker.ts',
+      'worker.test.ts',
+      'app/**/*.{ts,tsx}',
+      'tools/**/*.{js,mjs,ts}',
+      'playlist-skill/**/*.{js,mjs,ts}',
+    ],
     rules: {
       'no-restricted-syntax': ['error', ...READABLE],
       // The boolean rule needs types, so it holds for TypeScript only (BOOLEANS_SAY_SO below).
@@ -305,7 +316,13 @@ export default defineConfig([
   // `__testing__` exports exist for tests only. This block replaces the rule's whole setting for
   // the files it matches, so it repeats READABLE.
   {
-    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.{js,mjs,ts}'],
+    files: [
+      'worker.ts',
+      'worker.test.ts',
+      'app/**/*.{ts,tsx}',
+      'tools/**/*.{js,mjs,ts}',
+      'playlist-skill/**/*.{js,mjs,ts}',
+    ],
     ignores: ['**/*.test.ts'],
     rules: { 'no-restricted-syntax': ['error', TESTING_IMPORT, ...READABLE] },
   },
@@ -365,7 +382,13 @@ export default defineConfig([
     },
   },
   {
-    files: ['worker.ts', 'worker.test.ts', 'app/**/*.{ts,tsx}', 'tools/**/*.ts'],
+    files: [
+      'worker.ts',
+      'worker.test.ts',
+      'app/**/*.{ts,tsx}',
+      'tools/**/*.ts',
+      'playlist-skill/**/*.ts',
+    ],
     languageOptions: {
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },

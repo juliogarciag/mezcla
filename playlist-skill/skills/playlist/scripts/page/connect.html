@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mezcla: connect Apple Music</title>
+    <style>
+      body {
+        font:
+          17px/1.5 -apple-system,
+          system-ui,
+          sans-serif;
+        max-width: 34rem;
+        margin: 4rem auto;
+        padding: 0 1rem;
+        color-scheme: light dark;
+      }
+      button {
+        font: inherit;
+        padding: 0.6rem 1.2rem;
+      }
+      #status {
+        margin-top: 1.5rem;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Connect Apple Music</h1>
+    <p>
+      This page runs on your machine. It asks Apple to sign you in and hands the result to the
+      script that opened it, which keeps it in a file only you can read.
+    </p>
+    <button id="connect" type="button" disabled>Connect Apple Music</button>
+    <p id="status" role="status">Loading Apple's MusicKit…</p>
+    <script id="session" type="application/json">
+      __SESSION__
+    </script>
+    <script src="/connect.js"></script>
+  </body>
+</html>

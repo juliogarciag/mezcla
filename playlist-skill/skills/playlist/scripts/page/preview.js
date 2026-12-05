@@ -1,8 +1,14 @@
 // The preview page's script: draws one card a song from the lists its own server sends, and
 // plays Apple's clip of a song when its button is pressed. A new list changes the page in place:
 // a card whose song stayed keeps its clip, playing on or paused where it was, whatever else on
-// the card changed. The page sends nothing: it only listens to the stream of lists on its own
-// origin.
+// the card changed.
+//
+// When the list comes with honorable mentions, each card has a Swap button. It opens a dialog
+// that pins the song going out, lists the mentions with their clips, and on a confirm that names
+// both songs sends the page's one message: a swap, as three numbers (the revision of the list it
+// shows, the song's position, the mention's position), to its own origin, with the ticket the
+// stream gave it. No song, text or address is ever sent. The list that comes back on the stream
+// is what the page then shows.
 //
 // Every text is written as text, never as markup, and the clips are not in the page's tree, so
 // moving or redrawing a card never touches one.
@@ -23,11 +29,27 @@ const DECODE_ERROR_CODE = 3;
 // Drawn as text, never as an emoji.
 const PLAY_SIGN = '▶\uFE0E';
 const PAUSE_SIGN = '❚❚';
+const TICKET_HEADER = 'X-Mezcla-Preview-Ticket';
+const EMPTY_SLOT_NOTE = 'Choose an honorable mention below.';
+const NO_CHOICE_NOTE = 'Choose a mention first.';
+const CHANGED_LIST_NOTE = 'The list changed in the conversation. These are its songs now.';
+const STALE_SWAP_NOTE =
+  'The list changed before the swap got there, so nothing was swapped. Look again, then confirm.';
+const LOST_SWAP_NOTE =
+  'The swap did not reach this page’s server, so nothing was swapped. Say in the conversation which song to swap.';
 
 const nameElement = document.getElementById('name');
 const summaryElement = document.getElementById('summary');
 const connectionElement = document.getElementById('connection');
 const listElement = document.getElementById('songs');
+const dialogElement = document.getElementById('swap');
+const swapTitleElement = document.getElementById('swap-title');
+const swapOutLabelElement = document.getElementById('swap-out-label');
+const swapOutElement = document.getElementById('swap-out');
+const swapInElement = document.getElementById('swap-in');
+const swapMentionsElement = document.getElementById('swap-mentions');
+const swapProblemElement = document.getElementById('swap-problem');
+const swapConfirmElement = document.getElementById('swap-confirm');
 
 // The cards on the page, by their song's key.
 const cards = new Map();
@@ -35,8 +57,30 @@ const cards = new Map();
 let stream = null;
 let retryTimer = null;
 let isAway = false;
+// The list the page shows, and what a swap has to carry to be taken: both come on the stream.
+let shownList = null;
+let ticket = '';
+// The dialog: which place of the playlist it replaces, in which list, the mention that is chosen,
+// and the songs it shows, each with a clip of its own. `sending` is the swap that is on its way,
+// and `returnIndex` the place whose card gets the keyboard once the swapped list is drawn.
+const swap = {
+  index: -1,
+  songKey: '',
+  revision: -1,
+  ticket: '',
+  chosenKey: null,
+  outPlayer: null,
+  inPlayer: null,
+  rows: [],
+  sending: null,
+  returnIndex: null,
+};
 
 connectStream();
+dialogElement.addEventListener('close', clearSwapDialog);
+swapConfirmElement.addEventListener('click', handleConfirmPress);
+document.getElementById('swap-cancel').addEventListener('click', stopSwapDialog);
+document.getElementById('swap-close').addEventListener('click', stopSwapDialog);
 // A page in the background has its waits stretched by the browser: coming back to it tries at
 // once.
 document.addEventListener('visibilitychange', handleReturn);
@@ -50,6 +94,9 @@ function connectStream() {
   stream = newStream;
   newStream.addEventListener('open', () => {
     showConnection(true);
+  });
+  newStream.addEventListener('ticket', (event) => {
+    ticket = JSON.parse(event.data);
   });
   newStream.addEventListener('list', (event) => {
     showList(JSON.parse(event.data));
@@ -91,6 +138,8 @@ function showConnection(isLive) {
 // touched beyond its number, and one whose song stayed with the same clip is drawn again around
 // it.
 function showList(list) {
+  shownList = list;
+  const canSwap = list.mentions.length > 0;
   document.title = `${list.name} · Mezcla preview`;
   nameElement.textContent = list.name;
   summaryElement.textContent = list.summary;
@@ -102,7 +151,8 @@ function showList(list) {
     }
   }
   list.songs.forEach((song, index) => {
-    const card = takeCard(song);
+    const card = takeCard(song, canSwap);
+    card.index = index;
     card.positionElement.textContent = String(index + 1);
     const elementInPlace = listElement.children[index] ?? null;
     if (elementInPlace !== card.element) {
@@ -110,6 +160,8 @@ function showList(list) {
     }
   });
   keepFocus(focusedCard);
+  keepSwapDialog(list);
+  giveSwapFocus();
 }
 
 // The card the keyboard is on, when it is on one.
@@ -139,27 +191,27 @@ function keepFocus(card) {
 
 // The card of a song: the one on the page when it shows the same thing, the same one drawn
 // again when only what it says changed, and a new one otherwise.
-function takeCard(song) {
-  const content = JSON.stringify(song);
+function takeCard(song, canSwap) {
+  const content = JSON.stringify([song, canSwap]);
   const shownCard = cards.get(song.key);
   if (shownCard === undefined) {
-    return addCard(song, content);
+    return addCard(song, canSwap);
   }
   if (shownCard.content === content) {
     return shownCard;
   }
   const hasSameClip = shownCard.clipUrl === song.clipUrl;
   if (hasSameClip) {
-    writeCard(shownCard, song, content);
+    writeCard(shownCard, song, canSwap);
     return shownCard;
   }
   removeCard(shownCard);
-  return addCard(song, content);
+  return addCard(song, canSwap);
 }
 
-function addCard(song, content) {
+function addCard(song, canSwap) {
   const card = { key: song.key, clip: null, element: document.createElement('li') };
-  writeCard(card, song, content);
+  writeCard(card, song, canSwap);
   cards.set(song.key, card);
   return card;
 }
@@ -172,13 +224,13 @@ function removeCard(card) {
 
 // Fills a card's element with what a song says. The card's clip, when it has one, is not
 // touched: what it is doing is shown again on the new button and bar.
-function writeCard(card, song, content) {
-  card.content = content;
+function writeCard(card, song, canSwap) {
+  card.content = JSON.stringify([song, canSwap]);
   card.title = song.title;
   card.clipUrl = song.clipUrl;
-  card.isMissing = song.isMissing;
+  card.className = song.isMissing ? 'song is-missing' : 'song';
   card.positionElement = buildElement('span', 'position', '');
-  card.coverElement = buildElement(song.clipUrl === null ? 'div' : 'button', 'cover', '');
+  card.coverElement = buildCover(song);
   card.signElement = buildElement('span', 'sign', PLAY_SIGN);
   // What a card said of a clip that did not play is still true of it when the card is redrawn.
   const problem = card.problemElement === undefined ? '' : card.problemElement.textContent;
@@ -186,15 +238,7 @@ function writeCard(card, song, content) {
   card.linkElement = null;
   card.progressElement = buildElement('progress', '', '');
   card.timeElement = buildElement('span', 'time', '');
-  if (song.coverUrl !== null) {
-    const image = buildElement('img', '', '');
-    image.alt = '';
-    // A long list asks Apple only for the covers that are in view.
-    image.loading = 'lazy';
-    image.decoding = 'async';
-    image.src = song.coverUrl;
-    card.coverElement.append(image);
-  }
+  card.swapElement = null;
   const aboutElement = buildElement('div', 'about', '');
   aboutElement.append(
     buildElement('p', 'title', song.title),
@@ -202,6 +246,9 @@ function writeCard(card, song, content) {
   );
   if (song.asked !== null) {
     aboutElement.append(buildElement('p', 'asked', song.asked));
+  }
+  if (song.swapNote !== null) {
+    aboutElement.append(buildElement('p', 'swap-note', song.swapNote));
   }
   const status = findStatus(song);
   if (status !== '') {
@@ -219,6 +266,10 @@ function writeCard(card, song, content) {
     card.linkElement = buildSongLink(song);
     listenElement.append(card.linkElement);
   }
+  if (canSwap) {
+    card.swapElement = buildSwapButton(card);
+    listenElement.append(card.swapElement);
+  }
   card.element.replaceChildren(
     card.positionElement,
     card.coverElement,
@@ -230,6 +281,33 @@ function writeCard(card, song, content) {
   if (card.clip !== null) {
     showProgress(card, card.clip);
   }
+}
+
+// A song's cover: the play button of a song that has a clip.
+function buildCover(song) {
+  const coverElement = buildElement(song.clipUrl === null ? 'div' : 'button', 'cover', '');
+  if (song.coverUrl !== null) {
+    const image = buildElement('img', '', '');
+    image.alt = '';
+    // A long list asks Apple only for the covers that are in view.
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    image.src = song.coverUrl;
+    coverElement.append(image);
+  }
+  return coverElement;
+}
+
+// The button that opens the dialog to replace a card's song. The place it replaces is the one
+// the card is at when it is pressed.
+function buildSwapButton(card) {
+  const button = buildElement('button', 'swap', 'Swap');
+  button.type = 'button';
+  button.setAttribute('aria-label', `Swap ${card.title} for an honorable mention`);
+  button.addEventListener('click', () => {
+    openSwapDialog(card);
+  });
+  return button;
 }
 
 // What a card says in place of a player.
@@ -270,15 +348,22 @@ function buildElement(tagName, className, text) {
   return element;
 }
 
+// Everything on the page that plays a clip: the cards, and the songs of the dialog while it is
+// open. One of them plays at a time.
+function getPlayers() {
+  const swapPlayers = [swap.outPlayer, swap.inPlayer, ...swap.rows];
+  return [...cards.values(), ...swapPlayers.filter((player) => player !== null)];
+}
+
 // Plays a card's clip, from where it stopped, and pauses whichever other one was playing; or
-// pauses it when it is the one playing.
+// pauses it when it is the one playing. A song of the dialog is played the same way.
 function handleClipPress(card) {
   const clip = takeClip(card);
   if (!clip.paused) {
     clip.pause();
     return;
   }
-  for (const otherCard of cards.values()) {
+  for (const otherCard of getPlayers()) {
     const isOtherPlaying = otherCard !== card && otherCard.clip !== null && !otherCard.clip.paused;
     if (isOtherPlaying) {
       otherCard.clip.pause();
@@ -363,14 +448,7 @@ function showPlaying(card, isPlaying) {
   if (card.clipUrl !== null) {
     card.coverElement.setAttribute('aria-label', `${action} the clip of ${card.title}`);
   }
-  card.element.className = buildCardClass(card, isPlaying);
-}
-
-function buildCardClass(card, isPlaying) {
-  if (card.isMissing) {
-    return 'song is-missing';
-  }
-  return isPlaying ? 'song is-playing' : 'song';
+  card.element.className = isPlaying ? `${card.className} is-playing` : card.className;
 }
 
 function showProgress(card, clip) {
@@ -385,4 +463,251 @@ function showProgress(card, clip) {
 function buildTime(seconds) {
   const wholeSeconds = Math.floor(seconds);
   return `${Math.floor(wholeSeconds / 60)}:${String(wholeSeconds % 60).padStart(2, '0')}`;
+}
+
+// Opens the dialog that replaces a card's song with an honorable mention. Nothing is chosen yet.
+function openSwapDialog(card) {
+  swap.index = card.index;
+  swap.songKey = card.key;
+  swap.chosenKey = null;
+  swap.sending = null;
+  showSwapProblem('');
+  writeSwapDialog(shownList);
+  dialogElement.showModal();
+}
+
+// Draws the dialog from a list: the song going out, the mentions, and the song coming in. The
+// clips the dialog had are stopped: its songs are drawn anew.
+function writeSwapDialog(list) {
+  stopSwapClips();
+  swap.revision = list.revision;
+  swap.ticket = ticket;
+  const place = swap.index + 1;
+  swapTitleElement.textContent = `Replace song ${place}`;
+  swapOutLabelElement.textContent = `Going out · song ${place}`;
+  swap.outPlayer = buildSwapPlayer(list.songs[swap.index], false);
+  swapOutElement.replaceChildren(swap.outPlayer.element);
+  swap.rows = list.mentions.map((mention) => buildSwapPlayer(mention, true));
+  swapMentionsElement.replaceChildren(...swap.rows.map((row) => row.element));
+  showChoice();
+}
+
+// A song of the dialog with a clip of its own: one of the two at the top, or a mention's row,
+// whose texts are the button that chooses it. The cover plays and never chooses.
+function buildSwapPlayer(song, isChoice) {
+  const player = {
+    key: song.key,
+    clip: null,
+    clipUrl: song.clipUrl,
+    title: song.title,
+    className: isChoice ? 'mention' : 'tile',
+    element: document.createElement(isChoice ? 'li' : 'div'),
+    coverElement: buildCover(song),
+    signElement: buildElement('span', 'sign', PLAY_SIGN),
+    progressElement: buildElement('progress', '', ''),
+    timeElement: buildElement('span', 'time', ''),
+    problemElement: buildElement('p', 'problem', ''),
+    chooseElement: null,
+  };
+  const aboutElement = buildElement(isChoice ? 'button' : 'div', isChoice ? 'choose' : 'about', '');
+  aboutElement.append(
+    buildElement('span', 'title', song.title),
+    buildElement('span', 'credit', song.credit),
+  );
+  const notes = [
+    ['asked', song.asked],
+    ['swap-note', song.swapNote],
+    ['status', findStatus(song)],
+  ];
+  for (const [className, note] of notes) {
+    const hasNote = note !== null && note !== '';
+    if (hasNote) {
+      aboutElement.append(buildElement('span', className, note));
+    }
+  }
+  if (isChoice) {
+    player.chooseElement = aboutElement;
+    aboutElement.type = 'button';
+    aboutElement.addEventListener('click', () => {
+      handleChoicePress(player);
+    });
+  }
+  const listenElement = buildElement('div', 'listen', '');
+  if (song.clipUrl !== null) {
+    player.problemElement.setAttribute('role', 'status');
+    addPlayer(player, listenElement);
+  }
+  player.element.append(player.coverElement, aboutElement, listenElement, player.problemElement);
+  showPlaying(player, false);
+  return player;
+}
+
+// Choosing a mention fills the slot of the song coming in and nothing else: no clip starts or
+// stops for it, and nothing is sent.
+function handleChoicePress(row) {
+  swap.chosenKey = row.key;
+  showSwapProblem('');
+  showChoice();
+}
+
+// Shows which mention is chosen: its row marked, the song in the slot, and both songs named on
+// the button that confirms. With none chosen the slot is empty and says so.
+function showChoice() {
+  if (swap.inPlayer !== null) {
+    stopClip(swap.inPlayer);
+  }
+  const list = shownList;
+  const chosenMention = list.mentions.find((mention) => mention.key === swap.chosenKey) ?? null;
+  for (const row of swap.rows) {
+    const isChosen = row.key === swap.chosenKey;
+    row.className = isChosen ? 'mention is-chosen' : 'mention';
+    row.chooseElement.setAttribute('aria-pressed', String(isChosen));
+    const isPlaying = row.clip !== null && !row.clip.paused;
+    showPlaying(row, isPlaying);
+  }
+  if (chosenMention === null) {
+    swap.inPlayer = null;
+    swapInElement.className = 'slot is-empty';
+    swapInElement.replaceChildren(buildElement('p', 'empty', EMPTY_SLOT_NOTE));
+    swapConfirmElement.textContent = 'Swap';
+    return;
+  }
+  swap.inPlayer = buildSwapPlayer(chosenMention, false);
+  swapInElement.className = 'slot';
+  swapInElement.replaceChildren(swap.inPlayer.element);
+  swapConfirmElement.textContent = `Swap ${swap.outPlayer.title} for ${chosenMention.title}`;
+}
+
+// Confirming sends the swap. With no mention chosen it says to choose one, and sends nothing.
+function handleConfirmPress() {
+  const isSending = swap.sending !== null;
+  if (isSending) {
+    return;
+  }
+  const mentionIndex = shownList.mentions.findIndex((mention) => mention.key === swap.chosenKey);
+  if (mentionIndex === -1) {
+    showSwapProblem(NO_CHOICE_NOTE);
+    return;
+  }
+  sendSwap(mentionIndex);
+}
+
+// Sends the page's one message: which place of the playlist takes which mention, in the list
+// the dialog shows. Three numbers: every song is the server's own, by its position.
+async function sendSwap(mentionIndex) {
+  const sending = { index: swap.index };
+  swap.sending = sending;
+  swap.returnIndex = swap.index;
+  const status = await requestSwap({
+    revision: swap.revision,
+    songPosition: swap.index + 1,
+    mentionPosition: mentionIndex + 1,
+  });
+  const isSwapped = status === 204;
+  // A dialog that was closed, or opened again, while the swap was on its way is not this one's:
+  // nothing is said in it. A swap that was made still shows, when its list comes.
+  const isCurrent = swap.sending === sending;
+  if (!isCurrent) {
+    const isReturnLeft = !isSwapped && swap.returnIndex === sending.index;
+    if (isReturnLeft) {
+      swap.returnIndex = null;
+    }
+    return;
+  }
+  swap.sending = null;
+  if (isSwapped) {
+    stopSwapDialog();
+    giveSwapFocus();
+    return;
+  }
+  swap.returnIndex = null;
+  showSwapProblem(status === 409 ? STALE_SWAP_NOTE : LOST_SWAP_NOTE);
+}
+
+// The status the server answered a swap with, or 0 when nothing answered.
+async function requestSwap(body) {
+  try {
+    const response = await fetch('/swap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [TICKET_HEADER]: swap.ticket },
+      body: JSON.stringify(body),
+    });
+    return response.status;
+  } catch {
+    return 0;
+  }
+}
+
+// Once a swap was made and its list is drawn, the keyboard goes to the card at the place that
+// was swapped: the button that opened the dialog went with the card of the song that left.
+function giveSwapFocus() {
+  const isDrawn =
+    swap.returnIndex !== null && !dialogElement.open && shownList.revision !== swap.revision;
+  if (!isDrawn) {
+    return;
+  }
+  const song = shownList.songs[swap.returnIndex];
+  const card = song === undefined ? undefined : cards.get(song.key);
+  swap.returnIndex = null;
+  const hasButton = card !== undefined && card.swapElement !== null;
+  if (hasButton) {
+    card.swapElement.focus();
+  }
+}
+
+// Keeps an open dialog true to a new list. When the song it replaces is no longer at its place,
+// or there is nothing left to swap in, it closes; otherwise it is drawn again from the new list,
+// with the mention that was chosen when that one is still there, and says that the list changed.
+function keepSwapDialog(list) {
+  const isSameList = list.revision === swap.revision && ticket === swap.ticket;
+  const isKept = !dialogElement.open || isSameList;
+  if (isKept) {
+    return;
+  }
+  const song = list.songs[swap.index];
+  const hasSong = song !== undefined && song.key === swap.songKey && list.mentions.length > 0;
+  if (!hasSong) {
+    stopSwapDialog();
+    return;
+  }
+  const isChoiceKept = list.mentions.some((mention) => mention.key === swap.chosenKey);
+  if (!isChoiceKept) {
+    swap.chosenKey = null;
+  }
+  swap.sending = null;
+  writeSwapDialog(list);
+  showSwapProblem(CHANGED_LIST_NOTE);
+}
+
+function stopSwapDialog() {
+  if (dialogElement.open) {
+    dialogElement.close();
+  }
+  clearSwapDialog();
+}
+
+// What closing the dialog does, however it was closed: its clips stop and its songs are let go
+// of, and a swap that was on its way is no longer waited for.
+function clearSwapDialog() {
+  stopSwapClips();
+  swap.outPlayer = null;
+  swap.inPlayer = null;
+  swap.rows = [];
+  swap.sending = null;
+  swapOutElement.replaceChildren();
+  swapInElement.replaceChildren();
+  swapMentionsElement.replaceChildren();
+}
+
+function stopSwapClips() {
+  const swapPlayers = [swap.outPlayer, swap.inPlayer, ...swap.rows];
+  for (const player of swapPlayers) {
+    if (player !== null) {
+      stopClip(player);
+    }
+  }
+}
+
+function showSwapProblem(note) {
+  swapProblemElement.textContent = note;
 }

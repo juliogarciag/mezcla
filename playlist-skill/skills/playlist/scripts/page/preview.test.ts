@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 
 import { describe, expect, it } from 'vitest';
 
-import { buildPageList, readPreview } from '../lib/preview-list.mjs';
+import { buildArrangement, buildPageList, readPreview } from '../lib/preview-list.mjs';
 
 // The page's own script, run on a stand-in for the browser: a tree of elements, the stream of
 // lists and the clips. No test runs a browser, so what a real one plays is the owner's to see.
@@ -532,6 +532,24 @@ function makeSong(title: string, match: Record<string, unknown>) {
 
 type Listener = (event: { data?: string }) => void;
 
+// Every element the script asks the page for by its id.
+const PAGE_IDS = [
+  'name',
+  'summary',
+  'connection',
+  'songs',
+  'swap',
+  'swap-title',
+  'swap-close',
+  'swap-out-label',
+  'swap-out',
+  'swap-in',
+  'swap-mentions',
+  'swap-problem',
+  'swap-cancel',
+  'swap-confirm',
+];
+
 // An element of the page, as much of one as the script uses. The browser's own names that are
 // not this project's verbs are written in brackets, here and in the stand-ins below.
 class FakeElement {
@@ -617,6 +635,25 @@ class FakeElement {
 
   ['focus'](): void {
     this.keyboard.element = this;
+  }
+
+  // A dialog, as a browser opens and closes one: closing says so to who listens.
+  ['showModal'](): void {
+    this.open = true;
+  }
+
+  ['close'](): void {
+    if (this.open !== true) {
+      throw new Error('The dialog is not open.');
+    }
+    this.open = false;
+    this.sendEvent('close');
+  }
+
+  sendEvent(type: string): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener({});
+    }
   }
 
   setAttribute(name: string, value: string): void {
@@ -783,7 +820,18 @@ interface Timer {
   finish: () => void;
 }
 
+// A swap the page sent, and the test's way to answer it.
+interface SentRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+  answer: (status: number) => void;
+  fail: () => void;
+}
+
 interface Page {
+  requests: SentRequest[];
   getElement: (id: string) => FakeElement;
   getCards: () => FakeElement[];
   getTitle: () => string;
@@ -792,7 +840,8 @@ interface Page {
   streams: FakeStream[];
   timers: Timer[];
   // A list as preview.mjs is given it, sent the way the server sends it.
-  sendList: (list: unknown) => void;
+  sendList: (list: unknown, revision?: number) => void;
+  sendTicket: (ticket: string) => void;
   sendPageList: (pageList: unknown) => void;
   // What the browser tells the page of itself: that it is seen again, or back on the network.
   sendPageEvent: (type: string) => void;
@@ -805,13 +854,14 @@ async function openPage(settings: Partial<ClipSettings> = {}): Promise<Page> {
   const focus: Focus = { element: null };
   const clipSettings = { canPlayClips: true, isPlayHeld: false, ...settings };
   const elements = new Map(
-    ['name', 'summary', 'connection', 'songs'].map((id) => [id, new FakeElement(id, focus)]),
+    PAGE_IDS.map((id) => [id, new FakeElement(id, focus)]),
   );
   const pageListeners = new Map<string, Listener[]>();
   const addPageListener = (type: string, listener: Listener) => {
     pageListeners.set(type, [...(pageListeners.get(type) ?? []), listener]);
   };
   const page: Page = {
+    requests: [],
     getElement: (id) => {
       const element = elements.get(id);
       if (element === undefined) {
@@ -825,8 +875,12 @@ async function openPage(settings: Partial<ClipSettings> = {}): Promise<Page> {
     clips: [],
     streams: [],
     timers: [],
-    sendList: (list) => {
-      page.sendPageList(buildPageList(readPreview(JSON.stringify(list))));
+    sendList: (list, revision = 1) => {
+      const arrangement = buildArrangement(readPreview(JSON.stringify(list)));
+      page.sendPageList(buildPageList(arrangement, revision));
+    },
+    sendTicket: (ticket) => {
+      page.streams.at(-1)?.sendEvent('ticket', { data: JSON.stringify(ticket) });
     },
     sendPageList: (pageList) => {
       page.streams.at(-1)?.sendEvent('list', { data: JSON.stringify(pageList) });
@@ -861,6 +915,17 @@ async function openPage(settings: Partial<ClipSettings> = {}): Promise<Page> {
       page.clips.push(clip);
       return clip;
     },
+    fetch: (url: string, options: { method: string; headers: Record<string, string>; body: string }) =>
+      new Promise((resolve, reject) => {
+        page.requests.push({
+          url,
+          method: options.method,
+          headers: options.headers,
+          body: JSON.parse(options.body),
+          answer: (status) => resolve({ status }),
+          fail: () => reject(new Error('Failed to fetch')),
+        });
+      }),
     setTimeout: (finish: () => void, milliseconds: number) => {
       const timer = { milliseconds, isStopped: false, finish };
       page.timers.push(timer);

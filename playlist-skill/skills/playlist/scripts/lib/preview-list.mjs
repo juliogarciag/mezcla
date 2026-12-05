@@ -301,7 +301,10 @@ function buildListedSong(song) {
  * @returns {PreviewSong[]}
  */
 function readMentions(mentions, songs) {
-  const isGiven = mentions !== undefined && mentions !== null;
+  // An empty list is none too: it is what a list read without mentions holds, and the server
+  // reads again what the script read.
+  const isEmptyList = Array.isArray(mentions) && mentions.length === 0;
+  const isGiven = mentions !== undefined && mentions !== null && !isEmptyList;
   if (!isGiven) {
     return [];
   }

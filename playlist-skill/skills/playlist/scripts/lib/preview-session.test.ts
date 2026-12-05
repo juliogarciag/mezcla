@@ -15,6 +15,7 @@ import {
   IDLE_SECONDS,
   openPreviewPage,
   PREVIEW_PORT,
+  readCurrentPreview,
   runPreviewServer,
   showPreview,
   startServerProcess,
@@ -35,12 +36,21 @@ describe('showPreview', () => {
       pageUrl: `http://localhost:${record?.port}/`,
       songCount: 2,
       clipCount: 1,
+      mentionCount: 2,
+      revision: 1,
       isStarted: true,
       openPageCount: 0,
       isOpened: true,
     });
     expect(session.openedPages).toEqual([report.pageUrl]);
-    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly', songCount: 2 });
+    expect(await readState(session)).toEqual({
+      name: 'Sunday, slowly',
+      songCount: 2,
+      clipCount: 1,
+      mentionCount: 2,
+      revision: 1,
+      pageCount: 0,
+    });
     // The page was not waited for: there was no server before for one to be left from.
     expect(session.waits).toEqual([]);
   });
@@ -53,10 +63,40 @@ describe('showPreview', () => {
     const second = await showPreview({ ...PREVIEW, name: 'Revised' }, session.options);
 
     expect(session.starts).toHaveLength(1);
-    expect(second).toEqual({ ...first, isStarted: false, openPageCount: 1, isOpened: false });
+    expect(second).toEqual({
+      ...first,
+      revision: 2,
+      isStarted: false,
+      openPageCount: 1,
+      isOpened: false,
+    });
     expect(session.openedPages).toEqual([first.pageUrl]);
-    expect(await readState(session)).toMatchObject({ name: 'Revised', pageCount: 1 });
+    expect(await readState(session)).toMatchObject({ name: 'Revised', revision: 2, pageCount: 1 });
     await page.stop();
+  });
+
+  it('says how many mentions the list has, and a revision that goes up with each list', async () => {
+    const session = await makeSession();
+    const shorter = readPreview(
+      JSON.stringify({ name: 'Shorter', songs: [SONGS[0]], mentions: [MENTIONS[0]] }),
+    );
+
+    const first = await showPreview(PREVIEW, session.options);
+    const second = await showPreview(shorter, session.options);
+    const third = await showPreview(PREVIEW, session.options);
+
+    expect(first).toMatchObject({ songCount: 2, mentionCount: 2, revision: 1 });
+    expect(second).toMatchObject({ songCount: 1, mentionCount: 1, revision: 2 });
+    expect(third).toMatchObject({ songCount: 2, mentionCount: 2, revision: 3 });
+    expect(await readState(session)).toMatchObject({ mentionCount: 2, revision: 3 });
+  });
+
+  it('shows a list with no mentions, and says it has none', async () => {
+    const session = await makeSession();
+
+    const report = await showPreview(PREVIEW_WITHOUT_MENTIONS, session.options);
+
+    expect(report).toMatchObject({ songCount: 2, clipCount: 1, mentionCount: 0, revision: 1 });
   });
 
   it('opens the page again when the server runs and no page is open on it', async () => {
@@ -207,14 +247,71 @@ describe('showPreview', () => {
   it('starts no second server for a list the running one refuses in words', async () => {
     const session = await makeSession();
     await showPreview(PREVIEW, session.options);
-    const tooLarge = { name: 'x'.repeat(4 * 1024 * 1024), songs: [] } as unknown as typeof PREVIEW;
+    // More than the 8 MiB a list may take.
+    const tooLarge = { name: 'x'.repeat(9 * 1024 * 1024), songs: [] } as unknown as typeof PREVIEW;
 
     await expect(showPreview(tooLarge, session.options)).rejects.toThrow(
       'The list is too large to show.',
     );
 
     expect(session.starts).toHaveLength(1);
-    expect((await readState(session))?.name).toBe('Sunday, slowly');
+    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly', revision: 1 });
+  });
+
+  it('says in the server’s words that a list is refused when songs were swapped on the page and it names no revision, and starts no second server', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    const swapStatus = await sendSwap(first.pageUrl, {
+      revision: first.revision,
+      songPosition: 2,
+      mentionPosition: 1,
+    });
+
+    await expect(showPreview({ ...PREVIEW, name: 'Revised' }, session.options)).rejects.toThrow(
+      'Songs were swapped on the page since the last list was sent. Run preview.mjs --state, revise the list it prints, and send it with the "revision" it prints.',
+    );
+
+    expect(swapStatus).toBe(204);
+    expect(session.starts).toHaveLength(1);
+    expect(session.servers).toHaveLength(1);
+    // The swap is still there: the list that would have undone it was not taken.
+    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly', revision: 2 });
+    expect(await readCurrentPreview(session.recordDirectory)).toMatchObject({
+      trackIds: ['1', '7'],
+    });
+  });
+
+  it('takes the list that names the revision readCurrentPreview gave, and not one that names an older', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    await sendSwap(first.pageUrl, {
+      revision: first.revision,
+      songPosition: 2,
+      mentionPosition: 1,
+    });
+    const current = await readCurrentPreview(session.recordDirectory);
+    const currentRevision = current.isRunning ? current.revision : null;
+
+    await expect(
+      showPreview({ ...PREVIEW, revision: first.revision }, session.options),
+    ).rejects.toThrow(
+      'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state again and revise the list it prints.',
+    );
+    const revised = await showPreview(
+      { ...PREVIEW, name: 'Revised', revision: currentRevision },
+      session.options,
+    );
+
+    expect(currentRevision).toBe(2);
+    expect(revised).toMatchObject({ songCount: 2, mentionCount: 2, revision: 3, isStarted: false });
+    expect(session.starts).toHaveLength(1);
+    // The list is as it was sent now: the swap went with the list it was made on.
+    expect(await readCurrentPreview(session.recordDirectory)).toEqual({
+      isRunning: true,
+      ...CURRENT_LIST,
+      name: 'Revised',
+      revision: 3,
+    });
   });
 
   it('prints no key: the report holds none', async () => {
@@ -225,6 +322,122 @@ describe('showPreview', () => {
     const record = await readPreviewRecord(session.recordDirectory);
     expect(JSON.stringify(report)).not.toContain(record?.key);
     expect(session.openedPages.join()).not.toContain(record?.key);
+  });
+});
+
+describe('readCurrentPreview', () => {
+  afterEach(stopEverything);
+
+  it('says no server runs when there is no record, and starts none', async () => {
+    const session = await makeSession();
+
+    const current = await readCurrentPreview(session.recordDirectory);
+
+    expect(current).toEqual({ isRunning: false });
+    expect(session.starts).toEqual([]);
+    expect(await readPreviewRecord(session.recordDirectory)).toBeNull();
+  });
+
+  it('says no server runs when the one on record is gone, and starts none', async () => {
+    const session = await makeSession();
+    await showPreview(PREVIEW, session.options);
+    const record = await readPreviewRecord(session.recordDirectory);
+    await session.servers[0]?.stop();
+
+    const current = await readCurrentPreview(session.recordDirectory);
+
+    expect(current).toEqual({ isRunning: false });
+    expect(session.starts).toHaveLength(1);
+    expect(session.servers).toHaveLength(1);
+    expect(await readPreviewRecord(session.recordDirectory)).toEqual(record);
+    expect(await readState(session)).toBeNull();
+  });
+
+  it('believes nothing of what else answers on the port the record names, and starts none', async () => {
+    const other = await startOtherServer(0);
+    const session = await makeSession();
+    const record = { port: other.port, key: makePreviewKey() };
+    await writePreviewRecord(session.recordDirectory, record);
+
+    const current = await readCurrentPreview(session.recordDirectory);
+
+    expect(current).toEqual({ isRunning: false });
+    // It was asked once, proved nothing, and nothing came to listen in its place.
+    expect(other.requests).toEqual(['GET /list']);
+    expect(session.starts).toEqual([]);
+    expect(await readPreviewRecord(session.recordDirectory)).toEqual(record);
+  });
+
+  it('gives the list as it was sent, with the revision a later list names', async () => {
+    const session = await makeSession();
+    const report = await showPreview(PREVIEW, session.options);
+
+    const current = await readCurrentPreview(session.recordDirectory);
+
+    expect(current).toEqual({ isRunning: true, ...CURRENT_LIST });
+    expect(report.revision).toBe(CURRENT_LIST.revision);
+    // Reading it changed nothing and started nothing.
+    expect(session.starts).toHaveLength(1);
+    expect(await readState(session)).toMatchObject({ revision: 1 });
+  });
+
+  it('gives the list with a swap made on the page: what came in, what it replaced, and the mention that was in the playlist', async () => {
+    const session = await makeSession();
+    const report = await showPreview(PREVIEW, session.options);
+
+    const swapStatus = await sendSwap(report.pageUrl, {
+      revision: report.revision,
+      songPosition: 2,
+      mentionPosition: 1,
+    });
+    const current = await readCurrentPreview(session.recordDirectory);
+
+    expect(swapStatus).toBe(204);
+    expect(current).toEqual({
+      isRunning: true,
+      revision: 2,
+      name: 'Sunday, slowly',
+      trackIds: ['1', '7'],
+      songs: [
+        { title: 'Halo', artist: 'Beyoncé', id: '1', replaced: null },
+        {
+          title: 'Crazy in Love',
+          artist: 'Beyoncé',
+          id: '7',
+          replaced: { title: 'Missing', artist: 'Nobody', id: null },
+        },
+      ],
+      mentions: [
+        { title: 'Missing', artist: 'Nobody', id: null, wasInPlaylist: true },
+        { title: 'Sweet Dreams', artist: 'Beyoncé', id: '8', wasInPlaylist: false },
+      ],
+    });
+  });
+
+  it('gives the list as sent again once the swap is made back', async () => {
+    const session = await makeSession();
+    const report = await showPreview(PREVIEW, session.options);
+    const swap = { songPosition: 2, mentionPosition: 1 };
+
+    const firstStatus = await sendSwap(report.pageUrl, { ...swap, revision: 1 });
+    // A swap of a list the page no longer shows is not made.
+    const staleStatus = await sendSwap(report.pageUrl, { ...swap, revision: 1 });
+    const secondStatus = await sendSwap(report.pageUrl, { ...swap, revision: 2 });
+    const current = await readCurrentPreview(session.recordDirectory);
+
+    expect([firstStatus, staleStatus, secondStatus]).toEqual([204, 409, 204]);
+    expect(current).toEqual({ isRunning: true, ...CURRENT_LIST, revision: 3 });
+  });
+
+  it('holds no key', async () => {
+    const session = await makeSession();
+    await showPreview(PREVIEW, session.options);
+
+    const current = await readCurrentPreview(session.recordDirectory);
+
+    const record = await readPreviewRecord(session.recordDirectory);
+    expect(record?.key).toHaveLength(43);
+    expect(JSON.stringify(current)).not.toContain(record?.key);
   });
 });
 
@@ -465,19 +678,47 @@ interface Session {
 }
 
 const CLIP_URL = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/halo.m4a';
+const SONGS = [
+  {
+    title: 'Halo',
+    artist: 'Beyoncé',
+    match: { id: '1', title: 'Halo', artist: 'Beyoncé', previewUrl: CLIP_URL },
+  },
+  { title: 'Missing', artist: 'Nobody', match: null },
+];
+// As many as the songs, each with a match: what the page may swap in.
+const MENTIONS = [
+  {
+    title: 'Crazy in Love',
+    artist: 'Beyoncé',
+    match: { id: '7', title: 'Crazy in Love', artist: 'Beyoncé' },
+  },
+  {
+    title: 'Sweet Dreams',
+    artist: 'Beyoncé',
+    match: { id: '8', title: 'Sweet Dreams', artist: 'Beyoncé', previewUrl: CLIP_URL },
+  },
+];
 const PREVIEW = readPreview(
-  JSON.stringify({
-    name: 'Sunday, slowly',
-    songs: [
-      {
-        title: 'Halo',
-        artist: 'Beyoncé',
-        match: { id: '1', title: 'Halo', artist: 'Beyoncé', previewUrl: CLIP_URL },
-      },
-      { title: 'Missing', artist: 'Nobody', match: null },
-    ],
-  }),
+  JSON.stringify({ name: 'Sunday, slowly', songs: SONGS, mentions: MENTIONS }),
 );
+const PREVIEW_WITHOUT_MENTIONS = readPreview(
+  JSON.stringify({ name: 'Sunday, slowly', songs: SONGS }),
+);
+// What `readCurrentPreview` gives of `PREVIEW` as it was sent first, with nothing swapped.
+const CURRENT_LIST = {
+  revision: 1,
+  name: 'Sunday, slowly',
+  trackIds: ['1'],
+  songs: [
+    { title: 'Halo', artist: 'Beyoncé', id: '1', replaced: null },
+    { title: 'Missing', artist: 'Nobody', id: null, replaced: null },
+  ],
+  mentions: [
+    { title: 'Crazy in Love', artist: 'Beyoncé', id: '7', wasInPlaylist: false },
+    { title: 'Sweet Dreams', artist: 'Beyoncé', id: '8', wasInPlaylist: false },
+  ],
+};
 
 // A server process that is not one: the test says what it writes and when.
 function makeProcess() {
@@ -606,6 +847,42 @@ async function openPage(pageUrl: string): Promise<{ stop: () => Promise<void> }>
       await reader?.cancel().catch(() => {});
     },
   };
+}
+
+// A swap made as the page makes one: it opens the stream, reads the ticket the server gives its
+// page there, and sends the three numbers with it, from the server's own origin. The status the
+// server answered.
+async function sendSwap(
+  pageUrl: string,
+  swap: { revision: number; songPosition: number; mentionPosition: number },
+): Promise<number> {
+  const controller = new AbortController();
+  const stream = await fetch(new URL('/events', pageUrl), { signal: controller.signal });
+  const reader = stream.body?.pipeThrough(new TextDecoderStream()).getReader();
+  let text = '';
+  let ticket: string | null = null;
+  while (reader !== undefined && ticket === null) {
+    const chunk = await reader.read();
+    if (chunk.done) {
+      break;
+    }
+    text += chunk.value;
+    const data = /event: ticket\ndata: (.*)\n\n/.exec(text)?.[1];
+    ticket = data === undefined ? null : (JSON.parse(data) as string);
+  }
+  const response = await fetch(new URL('/swap', pageUrl), {
+    method: 'POST',
+    headers: {
+      Origin: new URL(pageUrl).origin,
+      'Content-Type': 'application/json',
+      'X-Mezcla-Preview-Ticket': ticket ?? '',
+    },
+    body: JSON.stringify(swap),
+  });
+  await response.text();
+  controller.abort();
+  await reader?.cancel().catch(() => {});
+  return response.status;
 }
 
 // Something else on a port, on both loopback addresses: it answers 200 to anything and notes it.

@@ -471,6 +471,7 @@ function openSwapDialog(card) {
   swap.songKey = card.key;
   swap.chosenKey = null;
   swap.sending = null;
+  swap.returnIndex = null;
   showSwapProblem('');
   writeSwapDialog(shownList);
   dialogElement.showModal();
@@ -545,6 +546,11 @@ function buildSwapPlayer(song, isChoice) {
 // Choosing a mention fills the slot of the song coming in and nothing else: no clip starts or
 // stops for it, and nothing is sent.
 function handleChoicePress(row) {
+  // Choosing the one that is chosen changes nothing: its clip in the slot plays on.
+  const isChosen = row.key === swap.chosenKey;
+  if (isChosen) {
+    return;
+  }
   swap.chosenKey = row.key;
   showSwapProblem('');
   showChoice();

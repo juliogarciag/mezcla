@@ -1,0 +1,11 @@
+Server: preview.mjs --no-open --port 0 --idle-seconds 300, temporary MEZCLA_CONFIG_DIR and TMPDIR. Page opened in the Claude app's browser pane.
+
+After the first list (Halo, Hyperballad, Missing; album "First"), with the keyboard put on Halo's button:
+{"title":"Check First · Mezcla preview","cards":["1 | ▶︎ | Halo | Beyoncé · First | Apple Music","2 | ▶︎ | Hyperballad | Björk · First | Apple Music","3 | Missing | Nobody | No match in Apple Music"],"label":"Play the clip of Halo"}
+
+preview.mjs for the second list (Hyperballad, Halo; album "Second") printed: isStarted false, openPageCount 1, isOpened false.
+
+After it, with no reload:
+{"title":"Check Second · Mezcla preview","cards":["1 | ▶︎ | Hyperballad | Björk · Second | Apple Music","2 | ▶︎ | Halo | Beyoncé · Second | Apple Music"],"sameHaloElement":true,"focusOnHaloButton":true,"connection":""}
+
+Console errors: none. Then --stop: {"isStopped": true}; no preview-server.mjs process left.

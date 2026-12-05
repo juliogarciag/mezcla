@@ -1,0 +1,2 @@
+[claude-code:unrecognized_model] {"model":"claude-fable-5-2","query_source":"sdk"}
+- mezcla:playlist: Build a playlist in conversation and save it to the user's Apple Music library. Use when the user asks for a playlist, a mix or songs for a mood, an occasion or an artist, and wants it in Apple Music, or says "mezcla".

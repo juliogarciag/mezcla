@@ -62,7 +62,9 @@ let shownList = null;
 let ticket = '';
 // The dialog: which place of the playlist it replaces, in which list, the mention that is chosen,
 // and the songs it shows, each with a clip of its own. `sending` is the swap that is on its way,
-// and `returnIndex` the place whose card gets the keyboard once the swapped list is drawn.
+// `isRefusalShown` whether the dialog says a swap was refused for a list it has not been drawn
+// from yet, and `returnIndex` the place whose card gets the keyboard once the list of a swap that
+// was made, the one after `returnRevision`, is drawn.
 const swap = {
   index: -1,
   songKey: '',
@@ -73,7 +75,9 @@ const swap = {
   inPlayer: null,
   rows: [],
   sending: null,
+  isRefusalShown: false,
   returnIndex: null,
+  returnRevision: -1,
 };
 
 connectStream();
@@ -471,7 +475,7 @@ function openSwapDialog(card) {
   swap.songKey = card.key;
   swap.chosenKey = null;
   swap.sending = null;
-  swap.returnIndex = null;
+  swap.isRefusalShown = false;
   showSwapProblem('');
   writeSwapDialog(shownList);
   dialogElement.showModal();
@@ -601,33 +605,34 @@ function handleConfirmPress() {
 // Sends the page's one message: which place of the playlist takes which mention, in the list
 // the dialog shows. Three numbers: every song is the server's own, by its position.
 async function sendSwap(mentionIndex) {
-  const sending = { index: swap.index, hasNewList: false };
+  const sending = { index: swap.index, revision: swap.revision, hasNewList: false };
   swap.sending = sending;
-  swap.returnIndex = swap.index;
   const status = await requestSwap({
     revision: swap.revision,
     songPosition: swap.index + 1,
     mentionPosition: mentionIndex + 1,
   });
-  const isSwapped = status === 204;
+  // Only a swap that was made moves the keyboard to its card, once its list is drawn.
+  if (status === 204) {
+    swap.returnIndex = sending.index;
+    swap.returnRevision = sending.revision;
+  }
   // A dialog that was closed, or opened again, while the swap was on its way is not this one's:
-  // nothing is said in it. A swap that was made still shows, when its list comes.
+  // nothing is said in it, and it is not closed for it.
   const isCurrent = swap.sending === sending;
   if (!isCurrent) {
-    const isReturnLeft = !isSwapped && swap.returnIndex === sending.index;
-    if (isReturnLeft) {
-      swap.returnIndex = null;
-    }
+    giveSwapFocus();
     return;
   }
   swap.sending = null;
-  if (isSwapped) {
+  if (status === 204) {
     stopSwapDialog();
     giveSwapFocus();
     return;
   }
-  swap.returnIndex = null;
   const note = status === 409 ? STALE_SWAP_NOTE : LOST_SWAP_NOTE;
+  // A refusal that got here before the list it was refused for: that list is drawn with it.
+  swap.isRefusalShown = status === 409 && !sending.hasNewList;
   // The list that came while the swap was on its way was kept from the dialog until now.
   if (sending.hasNewList) {
     showNewList(shownList, note);
@@ -654,7 +659,7 @@ async function requestSwap(body) {
 // was swapped: the button that opened the dialog went with the card of the song that left.
 function giveSwapFocus() {
   const isDrawn =
-    swap.returnIndex !== null && !dialogElement.open && shownList.revision !== swap.revision;
+    swap.returnIndex !== null && !dialogElement.open && shownList.revision !== swap.returnRevision;
   if (!isDrawn) {
     return;
   }
@@ -679,6 +684,12 @@ function keepSwapDialog(list) {
   }
   if (swap.sending !== null) {
     swap.sending.hasNewList = true;
+    return;
+  }
+  // The list a swap was just refused for: the dialog stays, and goes on saying so.
+  if (swap.isRefusalShown) {
+    swap.isRefusalShown = false;
+    showNewList(list, STALE_SWAP_NOTE);
     return;
   }
   const song = list.songs[swap.index];
@@ -729,6 +740,7 @@ function clearSwapDialog() {
   swap.inPlayer = null;
   swap.rows = [];
   swap.sending = null;
+  swap.isRefusalShown = false;
   swapOutElement.replaceChildren();
   swapInElement.replaceChildren();
   swapMentionsElement.replaceChildren();

@@ -1192,6 +1192,48 @@ describe('the preview page’s swap dialog', () => {
     expect(page.getFocusedElement()).not.toBe(oldButton);
   });
 
+  it('goes on saying nothing was swapped when the refusal comes before the list it was refused for', async () => {
+    const page = await openSwapPage();
+    openSwapDialog(page, 3);
+    sendChoice(getRows(page)[0]);
+    sendConfirm(page);
+
+    page.requests[0]?.answer(409);
+    await page.waitForScript();
+    // Another page had swapped the same song, for the third mention.
+    page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 3, mentionPosition: 3 }, 5));
+
+    expect(readSwapDialog(page)).toMatchObject({
+      isOpen: true,
+      problem:
+        'The list changed before the swap got there, so nothing was swapped. Look again, then confirm.',
+      confirm: 'Swap Nude for Lua',
+    });
+
+    // Said once: the list after that is a change like any other.
+    page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 3, mentionPosition: 3 }, 6));
+    expect(page.getElement('swap-problem').textContent).toBe(
+      'The list changed. These are its songs now.',
+    );
+  });
+
+  it('moves the keyboard to no card for a swap that was cancelled and then refused', async () => {
+    const page = await openSwapPage();
+    openSwapDialog(page, 3);
+    sendChoice(getRows(page)[0]);
+    sendConfirm(page);
+    sendClosing(page, 'swap-cancel');
+    findChild(page.getCards()[0], 'cover')?.focus();
+
+    page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 1, mentionPosition: 3 }, 5));
+    page.requests[0]?.answer(409);
+    await page.waitForScript();
+    page.sendPageList(buildSwappedList(SWAP_LIST, { songPosition: 1, mentionPosition: 3 }, 6));
+
+    expect(isDialogOpen(page)).toBe(false);
+    expect(page.getFocusedElement()).not.toBe(findChild(page.getCards()[2], 'swap'));
+  });
+
   it('says the swap did not reach the server when the list changed first and no answer came', async () => {
     const page = await openSwapPage();
     openSwapDialog(page, 3);

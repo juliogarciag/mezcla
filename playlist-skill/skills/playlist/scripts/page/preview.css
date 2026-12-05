@@ -217,7 +217,12 @@ a {
   font-weight: 600;
   cursor: pointer;
 }
+/* Both songs' names, on two lines at most: long ones are cut, and are whole in the two tiles. */
 .confirm {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   border-color: var(--accent);
   background: var(--accent);
   color: var(--card);
@@ -241,7 +246,8 @@ dialog {
   background: var(--paper);
   color: var(--ink);
 }
-/* Only the mentions scroll: the dialog itself never does, so the two songs and the buttons stay. */
+/* The mentions scroll under the two songs, which stay, as the buttons do. A window too short for
+   that is handled at the end of this file: there the whole dialog scrolls. */
 dialog[open] {
   display: flex;
   flex-direction: column;
@@ -268,6 +274,13 @@ dialog::backdrop {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+}
+.tile .asked,
+.tile .swap-note,
+.tile .status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .swap-heading {
   display: flex;
@@ -442,5 +455,20 @@ h2:focus {
   .slot {
     min-height: 0;
     padding: 8px;
+  }
+}
+/* A window too short to hold the two songs, some mentions and the buttons at once: nothing is
+   pinned, and the dialog scrolls as a whole, so every part of it can be reached. */
+@media (max-height: 620px) {
+  dialog[open] {
+    overflow-y: auto;
+  }
+  .swap-top {
+    max-height: none;
+    overflow-y: visible;
+  }
+  #swap-mentions {
+    flex: none;
+    overflow-y: visible;
   }
 }

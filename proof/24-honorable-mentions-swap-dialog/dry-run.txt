@@ -1,0 +1,74 @@
+# Dry run, 0efc149, temporary MEZCLA_CONFIG_DIR and TMPDIR, made-up ids and addresses. No Apple, no key.
+
+$ node preview.mjs --state   # no server
+{"isRunning":false}
+exit 0
+
+$ node make-list.mjs | node preview.mjs --no-open --port 0   # 5 songs, 5 mentions
+{
+  "pageUrl": "http://localhost:63448/",
+  "songCount": 5,
+  "clipCount": 3,
+  "mentionCount": 5,
+  "revision": 1,
+  "isStarted": true,
+  "openPageCount": 0,
+  "isOpened": false
+}
+exit 0
+
+$ node swap-as-page.mjs <pageUrl> 1 3 1   # song 3 for mention 1, as the page sends it, with extra fields a page must not be able to add
+swap with no Origin: 403
+swap from another site: 403
+swap with a wrong ticket: 403
+swap from the own page: 204
+the same swap again: 409
+
+$ node preview.mjs --state
+{"isRunning":true,"revision":2,"name":"Sunday, slowly (dry run)","trackIds":["101","102","201","105"],"songs":[{"title":"Hyperballad","artist":"Björk","id":"101","asked":null,"replaced":null},{"title":"Pink Moon","artist":"Nick Drake","id":"102","asked":null,"replaced":null},{"title":"Lua","artist":"Bright Eyes","id":"201","asked":null,"replaced":{"title":"These Days (Remastered 2011) [feat. A Very Long List of Guest Artists and Their Friends, Live at the Hall]","artist":"Nico and a Long Name of a Band","id":"103","asked":null}},{"title":"A song the catalog does not have","artist":"Somebody","id":null,"asked":null,"replaced":null},{"title":"Into My Arms","artist":"Nick Cave & The Bad Seeds","id":"105","asked":null,"replaced":null}],"mentions":[{"title":"These Days (Remastered 2011) [feat. A Very Long List of Guest Artists and Their Friends, Live at the Hall]","artist":"Nico and a Long Name of a Band","id":"103","asked":null,"wasInPlaylist":true},{"title":"Jóga","artist":"Björk","id":"202","asked":null,"wasInPlaylist":false},{"title":"Blue","artist":"Joni Mitchell","id":"203","asked":null,"wasInPlaylist":false},{"title":"<b>Not markup</b> & \"quotes\"","artist":"Text Only","id":"204","asked":null,"wasInPlaylist":false},{"title":"Holocene","artist":"Bon Iver","id":"205","asked":null,"wasInPlaylist":false}]}
+exit 0
+
+$ node preview.mjs --state | grep -c "evil\|made up"   # nothing the page sent is in the list
+0
+
+$ node make-list.mjs | node preview.mjs --no-open   # a list with no revision, after a swap
+Songs were swapped on the page since the last list was sent. Run preview.mjs --state, revise the list it prints, and send it with the "revision" it prints.
+exit 1
+
+$ node make-list.mjs 1 | node preview.mjs --no-open   # made from revision 1
+The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state again and revise the list it prints.
+exit 1
+
+$ node make-list.mjs 2 | node preview.mjs --no-open   # made from the revision --state printed
+{
+  "pageUrl": "http://localhost:63448/",
+  "songCount": 5,
+  "clipCount": 3,
+  "mentionCount": 5,
+  "revision": 3,
+  "isStarted": false,
+  "openPageCount": 0,
+  "isOpened": false
+}
+exit 0
+
+$ node preview.mjs --state --stop
+preview.mjs takes --no-open, --state, --stop, --port <n> and --idle-seconds <n>, and --state or --stop alone: the list goes on standard input.
+exit 1
+
+$ node preview.mjs --stop
+{
+  "isStopped": true
+}
+exit 0
+
+$ ls config/   # the config folder was never written
+       0
+
+$ claude plugin validate . ; claude plugin validate playlist-skill
+✔ Validation passed with warnings
+✔ Validation passed with warnings
+
+$ claude --plugin-dir playlist-skill -p "... is a skill named mezcla:playlist in your list of available skills? ..." --max-turns 1
+Yes, it's listed. Name: mezcla:playlist
+(The plugin is also installed on this machine, so this does not tell the worktree's copy from the installed one.)

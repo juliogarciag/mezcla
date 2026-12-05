@@ -263,7 +263,7 @@ describe('what a match carries to listen to it', () => {
     expect(result?.match).toMatchObject({ previewUrl: null, songUrl: null, artworkUrl: null });
   });
 
-  it('gives null for an address that is not https on one of Apple\u2019s hosts', async () => {
+  it('gives null for an address that is not https on the hosts of its kind', async () => {
     const apple = makeAppleStub(() =>
       answerAttributes({
         previews: [{ url: 'http://audio-ssl.itunes.apple.com/clip.m4a' }],
@@ -271,10 +271,22 @@ describe('what a match carries to listen to it', () => {
         artwork: { url: 'javascript:alert(1)//{w}x{h}' },
       }),
     );
+    const otherKinds = makeAppleStub(() =>
+      answerAttributes({
+        previews: [{ url: 'https://music.apple.com/clip.m4a' }],
+        url: 'https://is1-ssl.mzstatic.com/song',
+        artwork: { url: 'https://audio-ssl.itunes.apple.com/{w}x{h}.jpg' },
+      }),
+    );
 
     const [result] = await searchSongs(apple.session, 'pe', [{ title: 'Halo', artist: 'Beyoncé' }]);
 
+    const [otherResult] = await searchSongs(otherKinds.session, 'pe', [
+      { title: 'Halo', artist: 'Beyoncé' },
+    ]);
+
     expect(result?.match).toMatchObject({ previewUrl: null, songUrl: null, artworkUrl: null });
+    expect(otherResult?.match).toMatchObject({ previewUrl: null, songUrl: null, artworkUrl: null });
   });
 });
 

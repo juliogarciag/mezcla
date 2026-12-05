@@ -30,7 +30,7 @@ You pick the songs and revise them with the user. The scripts in `${CLAUDE_SKILL
    - a match whose title or album says live, karaoke, re-recorded, remastered or "tribute" when the original was meant.
 
    `alternatives` often holds the right version: use it, with its `id` and its links, without searching again.
-5. **Let them listen.** Show the matched list once, numbered, one line a song, as the catalog spells it, each with its clip as a link: `3. Björk — Hyperballad · [listen](previewUrl)`, and "no clip" where `previewUrl` is `null`. Then offer the preview page (see *Preview*): every song with its cover and a player, in their browser. Open it when they say yes, not before; once they have said yes, open it again after each revision without asking.
+5. **Let them listen.** Show the matched list once, numbered, one line a song, as the catalog spells it, each with its clip as a link: `3. Björk — Hyperballad · [listen](previewUrl)`, "no clip" where `previewUrl` is `null`, and "no match" for a song the catalog does not have. Then offer the preview page (see *Preview*): every song with its cover and a player, in their browser. Open it when they say yes, not before; once they have said yes, open it again after each revision without asking.
 6. **Revise in conversation.** Swap, add, remove and reorder as the user asks. Search only the songs that are new; keep the matches you already have, links included. After a revision show the lines that changed with their links, not the whole list again. The page sends nothing back: what they heard and want changed, they tell you here.
 7. **Save on a yes** (see *Save*), then say the playlist's name, how many songs were sent, and that it is in the `mezcla` folder of their library. It can take a minute to show up in the Music app.
 
@@ -86,9 +86,9 @@ node ${CLAUDE_SKILL_DIR}/scripts/preview.mjs <<'JSON'
 JSON
 ```
 
-`name` is at most 100 characters and `songs` holds 1 to 300. It writes one HTML file into a new temporary folder, opens it in the default browser and prints `{ pagePath, songCount, clipCount, isOpened }`: `clipCount` is how many songs have a clip to play. Tell the user the page is open and how many songs have a clip; when `isOpened` is false, give them `pagePath` to open themselves. Every run writes a new page and opens a new tab: the older one shows the older list.
+`name` is at most 100 characters and `songs` holds 1 to 300. The script takes nothing on its command line. It writes one HTML file into a new temporary folder, opens it in the default browser and prints `{ pagePath, songCount, clipCount, isOpened }`: `clipCount` is how many songs have a clip to play. Tell the user the page is open and how many songs have a clip; when `isOpened` is false, give them `pagePath` to open themselves. Every run writes a new page and opens a new tab: the older one shows the older list.
 
-The script reads no config and asks Apple nothing, so it works before the user has signed in again and it never fails for a key. It keeps only addresses that are `https` on Apple's hosts: a song whose address you changed is shown with no clip. The clips are Apple's and public; how long an address keeps working Apple does not say, so a page is for this session, and a list picked up another day is searched again.
+The script reads no config and asks Apple nothing, so it works before the user has signed in again and it never fails for a key. It keeps only addresses that are `https` on Apple's hosts for clips, covers and song pages: any other is dropped and its song shown without it. An address you miscopied may still pass and play nothing, so copy them whole. Under a match that is spelled another way than what was asked for, the page says what was asked for. The clips are Apple's and public; how long an address keeps working Apple does not say, so a page is for this session, and a list picked up another day is searched again.
 
 ## Save
 
@@ -122,4 +122,5 @@ A script that fails says why in plain words and exits with 1. Relay it and do wh
 
   A sign-in lasts until Apple ends it; Apple does not say how long that is. Nothing else needs redoing: search again once they are back.
 - **"Apple Music did not answer POST ..."** from `save.mjs`: see the rule above. Do not save again before the user has looked.
+- **From `preview.mjs`**: it is the JSON you gave it or the temporary folder, never the key or the sign-in. Fix what it names and run it again; `check.mjs` has nothing to say about it.
 - **Anything else**: `node ${CLAUDE_SKILL_DIR}/scripts/check.mjs` reports, with no secret in its output, whether Apple accepts the key and the sign-in. It changes nothing at Apple. Show the user its lines.

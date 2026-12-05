@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,23 +72,13 @@ describe('the scripts, run with no config', () => {
 describe('preview.mjs', () => {
   it('writes the page under the temporary folder, prints where, and leaves the config folder alone', async () => {
     const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
-    const clipUrl = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/halo.m4a';
-    const input = JSON.stringify({
-      name: 'Sunday, slowly',
-      songs: [
-        {
-          title: 'Halo',
-          artist: 'Beyoncé',
-          match: { id: '1', title: 'Halo <b>', artist: 'Beyoncé', previewUrl: clipUrl },
-        },
-        { title: 'Missing', artist: 'Nobody', match: null },
-      ],
-    });
+    const temporaryDirectory = await realpath(await mkdtemp(join(tmpdir(), 'mezcla-run-tmp-')));
 
     const run = await runScriptFile('preview.mjs', {
       configDirectory,
       args: ['--no-open'],
-      input,
+      input: PREVIEW_INPUT,
+      environment: { TMPDIR: temporaryDirectory },
     });
 
     expect(run.stderr).toBe('');
@@ -100,20 +90,39 @@ describe('preview.mjs', () => {
       clipCount: 1,
       isOpened: false,
     });
-    expect(dirname(dirname(report.pagePath))).toBe(await realpath(tmpdir()));
+    expect(dirname(dirname(report.pagePath))).toBe(temporaryDirectory);
     const page = await readFile(report.pagePath, 'utf8');
     expect(page).toContain('<h1>Sunday, slowly</h1>');
     expect(page).toContain('Halo &lt;b&gt;');
-    expect(page).toContain(`src="${clipUrl}"`);
+    expect(page).toContain(`src="${CLIP_URL}"`);
     await expect(stat(configDirectory)).rejects.toThrow('ENOENT');
   });
 
-  it('checks its input with no stack, and opens no path given on its command line', async () => {
+  it('takes nothing on its command line but --no-open: a path given to it is not opened', async () => {
     const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
+    const temporaryDirectory = await realpath(await mkdtemp(join(tmpdir(), 'mezcla-run-tmp-')));
 
     const run = await runScriptFile('preview.mjs', {
       configDirectory,
       args: ['--no-open', fileURLToPath(import.meta.url)],
+      input: PREVIEW_INPUT,
+      environment: { TMPDIR: temporaryDirectory },
+    });
+
+    expect(run).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'preview.mjs takes one option, --no-open: the list goes on standard input.\n',
+    });
+    expect(await readdir(temporaryDirectory)).toEqual([]);
+  });
+
+  it('checks its input with no stack', async () => {
+    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
+
+    const run = await runScriptFile('preview.mjs', {
+      configDirectory,
+      args: ['--no-open'],
       input: '{ "name": "List", "songs": [] }',
     });
 
@@ -123,9 +132,42 @@ describe('preview.mjs', () => {
       stderr: 'Give 1 to 300 "songs", each as search.mjs printed it.\n',
     });
   });
+
+  it('refuses a temporary folder inside the config folder, and writes nothing there', async () => {
+    const configDirectory = await realpath(await mkdtemp(join(tmpdir(), 'mezcla-run-')));
+    const temporaryDirectory = join(configDirectory, 'tmp');
+    await mkdir(temporaryDirectory);
+
+    const run = await runScriptFile('preview.mjs', {
+      configDirectory,
+      args: ['--no-open'],
+      input: PREVIEW_INPUT,
+      environment: { TMPDIR: temporaryDirectory },
+    });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe('');
+    expect(run.stderr).toContain('Set TMPDIR to another folder');
+    expect(await readdir(temporaryDirectory)).toEqual([]);
+    expect(await readdir(configDirectory)).toEqual(['tmp']);
+  });
 });
 
 // ---- Helpers ----
+
+const CLIP_URL = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/halo.m4a';
+
+const PREVIEW_INPUT = JSON.stringify({
+  name: 'Sunday, slowly',
+  songs: [
+    {
+      title: 'Halo',
+      artist: 'Beyoncé',
+      match: { id: '1', title: 'Halo <b>', artist: 'Beyoncé', previewUrl: CLIP_URL },
+    },
+    { title: 'Missing', artist: 'Nobody', match: null },
+  ],
+});
 
 interface ScriptRun {
   exitCode: number | string | null;
@@ -135,13 +177,24 @@ interface ScriptRun {
 
 function runScriptFile(
   script: string,
-  options: { configDirectory: string; args: string[]; input: string },
+  options: {
+    configDirectory: string;
+    args: string[];
+    input: string;
+    environment?: Record<string, string>;
+  },
 ): Promise<ScriptRun> {
   return new Promise((resolve) => {
     const child = execFile(
       process.execPath,
       [fileURLToPath(new URL(script, import.meta.url)), ...options.args],
-      { env: { ...process.env, MEZCLA_CONFIG_DIR: options.configDirectory } },
+      {
+        env: {
+          ...process.env,
+          ...options.environment,
+          MEZCLA_CONFIG_DIR: options.configDirectory,
+        },
+      },
       (error, stdout, stderr) => {
         resolve({ exitCode: error === null ? 0 : (error.code ?? null), stdout, stderr });
       },

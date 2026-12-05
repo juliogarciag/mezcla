@@ -18,12 +18,17 @@ import { readInput, runScript } from './lib/script.mjs';
  */
 
 runScript(async () => {
+  const options = process.argv.slice(2);
+  const hasOnlyKnownOptions = options.every((option) => option === '--no-open');
+  if (!hasOnlyKnownOptions) {
+    throw new Error('preview.mjs takes one option, --no-open: the list goes on standard input.');
+  }
   const preview = readPreview(await readInput());
   const pagePath = await writePreviewPage(preview, {
     temporaryDirectory: tmpdir(),
     keptOutDirectories: [getConfigDirectory(), fileURLToPath(new URL('../../..', import.meta.url))],
   });
-  const shouldOpen = !process.argv.includes('--no-open');
+  const shouldOpen = !options.includes('--no-open');
   const isOpened =
     shouldOpen &&
     (await openPreviewPage(pagePath, { platform: process.platform, runFile: execFile }));

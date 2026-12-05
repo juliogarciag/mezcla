@@ -1,5 +1,5 @@
 import { AppleMusicError, fetchStorefront, requestAppleMusic } from './apple-music-api.mjs';
-import { findAppleUrl, findArtworkUrl } from './apple-url.mjs';
+import { findArtworkUrl, findClipUrl, findSongUrl } from './apple-url.mjs';
 
 /**
  * Looks songs up in Apple's catalog. Claude picks songs by title and artist; the catalog knows
@@ -256,8 +256,8 @@ function readCatalogSongs(body) {
     album: typeof song.attributes.albumName === 'string' ? song.attributes.albumName : null,
     releaseDate:
       typeof song.attributes.releaseDate === 'string' ? song.attributes.releaseDate : null,
-    previewUrl: findAppleUrl(song.attributes.previews?.[0]?.url),
-    songUrl: findAppleUrl(song.attributes.url),
+    previewUrl: findClipUrl(song.attributes.previews?.[0]?.url),
+    songUrl: findSongUrl(song.attributes.url),
     artworkUrl: findArtworkUrl(song.attributes.artwork?.url),
   }));
 }

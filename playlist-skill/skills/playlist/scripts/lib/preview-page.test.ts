@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, realpath, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -70,6 +70,32 @@ describe('readPreview', () => {
     });
   });
 
+  it('cuts a catalog text that is very long, and takes out what is not to be read', () => {
+    const preview = readPreview(
+      JSON.stringify({
+        name: 'Li\u0000st\u202E',
+        songs: [
+          {
+            title: 'Halo',
+            artist: 'Beyoncé',
+            match: {
+              title: 'a'.repeat(400),
+              artist: 'abc \u202Edcba\u2066 txt.exe',
+              album: 'b'.repeat(400),
+            },
+          },
+        ],
+      }),
+    );
+
+    expect(preview.name).toBe('Li st');
+    expect(preview.songs[0]?.match).toMatchObject({
+      title: 'a'.repeat(300),
+      artist: 'abc  dcba  txt.exe',
+      album: 'b'.repeat(300),
+    });
+  });
+
   it('says what is wrong with anything else', () => {
     const song = { title: 'Halo', artist: 'Beyoncé', match: null };
     expect(() => readPreview('nope')).toThrow('not valid JSON');
@@ -96,6 +122,9 @@ describe('readPreview', () => {
     expect(() =>
       readPreview(JSON.stringify({ name: 'List', songs: [{ ...song, match: { title: 'Halo' } }] })),
     ).toThrow('Song 1\'s "match" is null or what search.mjs printed');
+    expect(() => readPreview(JSON.stringify({ name: '\u0000 \u202E', songs: [song] }))).toThrow(
+      'needs a "name"',
+    );
   });
 });
 
@@ -113,8 +142,11 @@ describe('buildPreviewPage', () => {
     expect(rows[0]).toContain(`<img class="cover" src="${HALO.artworkUrl}"`);
     expect(rows[0]).toContain(`<audio controls preload="none" src="${HALO.previewUrl}"`);
     expect(rows[0]).toContain(
-      `<a href="${HALO.songUrl}" target="_blank" rel="noopener noreferrer">`,
+      `<a href="${HALO.songUrl}" target="_blank" rel="noopener noreferrer" aria-label="Halo by Beyoncé in Apple Music">`,
     );
+    expect(rows[0]).toContain('<p class="asked">Asked for: Halo by Beyonce</p>');
+    expect(rows[1]).toContain('<p class="asked">Asked for: Hyperballad by Bjork</p>');
+    expect(page).toContain('<ol role="list">');
     expect(rows[1]).toContain('<p class="title">Hyperballad</p>');
     expect(rows[1]).toContain('<p class="credit">Björk</p>');
     expect(rows[1]).toContain('No clip for this song');
@@ -147,6 +179,8 @@ describe('buildPreviewPage', () => {
     expect(page).toContain(`<h1>${encoded}</h1>`);
     expect(page).toContain(`<p class="title">${encoded}</p>`);
     expect(page).toContain(`<p class="credit">${encoded} · ${encoded}</p>`);
+    expect(page).toContain(`<p class="asked">Asked for: Asked by Asked</p>`);
+    expect(page).toContain(`aria-label="${encoded} by ${encoded} in Apple Music"`);
     expect(page).toContain(`aria-label="Clip of ${encoded} by ${encoded}"`);
     expect(page).not.toContain('onerror="');
     expect(page).not.toContain('alert(2)</script>');
@@ -181,6 +215,16 @@ describe('buildPreviewPage', () => {
               artworkUrl: 'data:image/svg+xml,<svg onload=alert(1)>',
             },
           },
+          {
+            title: 'Other Hosts',
+            artist: 'Apple',
+            match: {
+              ...HALO,
+              previewUrl: 'https://appleid.apple.com/clip.m4a',
+              songUrl: 'https://idmsa.apple.com/song',
+              artworkUrl: 'https://music.apple.com/cover.jpg',
+            },
+          },
         ],
       }),
     );
@@ -188,13 +232,15 @@ describe('buildPreviewPage', () => {
     const page = buildPreviewPage(preview);
 
     expect(page).not.toContain('evil.example');
+    expect(page).not.toContain('appleid.apple.com');
+    expect(page).not.toContain('idmsa.apple.com');
     expect(page).not.toContain('javascript:');
     expect(page).not.toContain('data:');
     expect(page).not.toContain('http://');
     expect(page).not.toContain('<audio');
     expect(page).not.toContain('<img');
     expect(page).not.toContain('<a ');
-    expect(readRows(page)).toHaveLength(2);
+    expect(readRows(page)).toHaveLength(3);
   });
 
   it('allows its own script and style by their hashes, Apple’s clips and covers, and nothing else', () => {
@@ -203,12 +249,10 @@ describe('buildPreviewPage', () => {
     const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(page)?.[1];
     const script = /<script>([\s\S]*?)<\/script>/.exec(page)?.[1] ?? '';
     const style = /<style>([\s\S]*?)<\/style>/.exec(page)?.[1] ?? '';
-    const apple =
-      'https://apple.com https://*.apple.com https://mzstatic.com https://*.mzstatic.com';
     expect(policy?.split('; ')).toEqual([
       'default-src &#39;none&#39;',
-      `img-src ${apple}`,
-      `media-src ${apple}`,
+      'img-src https://*.mzstatic.com',
+      'media-src https://*.itunes.apple.com',
       `style-src &#39;${hashContent(style)}&#39;`,
       `script-src &#39;${hashContent(script)}&#39;`,
       'base-uri &#39;none&#39;',
@@ -233,6 +277,39 @@ describe('buildPreviewPage', () => {
     );
     expect(page).not.toMatch(/<link|@import|url\(|<iframe|<form|fetch\(|XMLHttpRequest|sendBeacon/);
     expect(page).not.toMatch(/token|team ?id|key ?id|bearer|authorization/i);
+  });
+
+  it('has a script that stops the other clips when one starts, and only then', () => {
+    const script = /<script>([\s\S]*?)<\/script>/.exec(buildPreviewPage(PREVIEW))?.[1] ?? '';
+    const paused: string[] = [];
+    // `pause` and `querySelectorAll` are the browser's names, not this project's verbs.
+    const clips = ['first', 'second', 'third'].map((name) => ({
+      ['pause']: () => paused.push(name),
+    }));
+    const listeners: {
+      type: string;
+      handlePlay: (event: unknown) => void;
+      isCapturing: boolean;
+    }[] = [];
+    const page = {
+      addEventListener: (
+        type: string,
+        handlePlay: (event: unknown) => void,
+        isCapturing: boolean,
+      ) => listeners.push({ type, handlePlay, isCapturing }),
+      ['querySelectorAll']: (selector: string) => (selector === 'audio' ? clips : []),
+    };
+
+    // The page's own script, run on a stand-in for the page.
+    new Function('document', script)(page);
+
+    // `play` does not bubble: the listener has to catch it on its way down.
+    expect(listeners.map((listener) => [listener.type, listener.isCapturing])).toEqual([
+      ['play', true],
+    ]);
+    expect(paused).toEqual([]);
+    listeners[0]?.handlePlay({ target: clips[1] });
+    expect(paused).toEqual(['first', 'third']);
   });
 
   it('is the same page for the same list: nothing of the moment or the machine is in it', () => {
@@ -283,14 +360,93 @@ describe('writePreviewPage', () => {
     ).rejects.toThrow('Set TMPDIR to another folder');
     expect(await readdir(temporaryDirectory)).toEqual([]);
   });
+
+  it('refuses it by whatever link either folder is reached, and a folder not there yet', async () => {
+    const root = await makeTemporaryDirectory();
+    const configDirectory = join(root, 'config');
+    const temporaryDirectory = join(configDirectory, 'tmp');
+    await mkdir(temporaryDirectory, { recursive: true });
+    await symlink(configDirectory, join(root, 'config-link'));
+    await symlink(temporaryDirectory, join(root, 'tmp-link'));
+    await symlink(root, join(root, 'root-link'));
+    const refusal = 'Set TMPDIR to another folder';
+
+    // The config folder named through a link, the temporary folder by its real path.
+    await expect(
+      writePreviewPage(PREVIEW, {
+        temporaryDirectory,
+        keptOutDirectories: [join(root, 'config-link')],
+      }),
+    ).rejects.toThrow(refusal);
+    // The other way round.
+    await expect(
+      writePreviewPage(PREVIEW, {
+        temporaryDirectory: join(root, 'tmp-link'),
+        keptOutDirectories: [configDirectory],
+      }),
+    ).rejects.toThrow(refusal);
+    // A link above a config folder that does not exist yet.
+    await mkdir(join(root, 'later'));
+    await expect(
+      writePreviewPage(PREVIEW, {
+        temporaryDirectory: join(root, 'later'),
+        keptOutDirectories: [join(root, 'root-link', 'later', 'mezcla')],
+      }),
+    ).resolves.toContain(join(root, 'later'));
+    await expect(
+      writePreviewPage(PREVIEW, {
+        temporaryDirectory: join(root, 'later'),
+        keptOutDirectories: [join(root, 'root-link', 'later')],
+      }),
+    ).rejects.toThrow(refusal);
+    expect(await readdir(temporaryDirectory)).toEqual([]);
+  });
+
+  it('refuses a folder inside whose name starts with dots, and takes one next door', async () => {
+    const root = await makeTemporaryDirectory();
+    const configDirectory = join(root, 'config');
+    await mkdir(join(configDirectory, '..tmp'), { recursive: true });
+    await mkdir(join(root, 'config-other'));
+
+    await expect(
+      writePreviewPage(PREVIEW, {
+        temporaryDirectory: join(configDirectory, '..tmp'),
+        keptOutDirectories: [configDirectory],
+      }),
+    ).rejects.toThrow('Set TMPDIR to another folder');
+    await expect(
+      writePreviewPage(PREVIEW, {
+        temporaryDirectory: join(root, 'config-other'),
+        keptOutDirectories: [configDirectory],
+      }),
+    ).resolves.toContain('config-other');
+  });
+
+  it('says in words that a temporary folder is not there', async () => {
+    const root = await makeTemporaryDirectory();
+
+    await expect(
+      writePreviewPage(PREVIEW, {
+        temporaryDirectory: join(root, 'nowhere'),
+        keptOutDirectories: [],
+      }),
+    ).rejects.toThrow(
+      `The temporary folder ${join(root, 'nowhere')} cannot be found. Set TMPDIR to another folder.`,
+    );
+  });
 });
 
 describe('openPreviewPage', () => {
   it('hands the path to the system’s opener as one argument, and says whether it worked', async () => {
     const calls: unknown[][] = [];
     const makeRunFile = (error: Error | null) =>
-      ((command: string, args: string[], finish: (error: Error | null) => void) => {
-        calls.push([command, args]);
+      ((
+        command: string,
+        args: string[],
+        options: unknown,
+        finish: (error: Error | null) => void,
+      ) => {
+        calls.push([command, args, options]);
         finish(error);
       }) as unknown as typeof import('node:child_process').execFile;
     const pagePath = '/tmp/mezcla-preview-a b/preview.html';
@@ -307,8 +463,8 @@ describe('openPreviewPage', () => {
     expect(isOpenedOnMac).toBe(true);
     expect(isOpenedElsewhere).toBe(false);
     expect(calls).toEqual([
-      ['open', [pagePath]],
-      ['xdg-open', [pagePath]],
+      ['/usr/bin/open', [pagePath], { timeout: 15_000 }],
+      ['xdg-open', [pagePath], { timeout: 15_000 }],
     ]);
   });
 });

@@ -149,10 +149,15 @@ button.cover:hover .sign,
 }
 .credit,
 .asked,
+.swap-note,
 .status,
 .problem {
   color: var(--soft);
   font-size: 14px;
+}
+.swap-note {
+  color: var(--accent);
+  font-weight: 600;
 }
 .asked {
   font-style: italic;
@@ -199,6 +204,229 @@ a {
   font-weight: 600;
   white-space: nowrap;
 }
+.swap,
+.plain,
+.confirm {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+/* Both songs' names, on two lines at most: long ones are cut, and are whole in the two tiles. */
+.confirm {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--card);
+  overflow-wrap: anywhere;
+}
+.swap:focus-visible,
+.plain:focus-visible,
+.confirm:focus-visible,
+.choose:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+/* The dialog that replaces one song: the two songs stay at the top, the mentions scroll under
+   them, and the buttons stay at the bottom. */
+dialog {
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+}
+/* The mentions scroll under the two songs, which stay, as the buttons do. A window too short for
+   that is handled at the end of this file: there the whole dialog scrolls. */
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+.swap-top,
+.swap-end {
+  flex: none;
+  padding: 14px 16px;
+}
+/* Two songs with long titles in a narrow window are taller than the window: the top is held to
+   half of it, and scrolls by itself past that. */
+.swap-top {
+  max-height: 50vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+}
+.tile .title,
+.tile .credit {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.tile .asked,
+.tile .swap-note,
+.tile .status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.swap-heading {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+h2 {
+  margin: 0;
+  font-size: 22px;
+}
+h2:focus {
+  outline: none;
+}
+.swap-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.swap-side {
+  min-width: 0;
+}
+.swap-label {
+  margin: 0 0 6px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.is-out .swap-label {
+  color: var(--warning);
+}
+.is-in .swap-label {
+  color: var(--accent);
+}
+#swap-mentions-label {
+  flex: none;
+  max-width: none;
+  margin: 12px 16px 6px;
+}
+.slot {
+  min-height: 90px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.is-out .slot {
+  border-color: var(--warning);
+}
+.is-in .slot {
+  border-color: var(--accent);
+}
+.slot:has(.is-playing) {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.slot.is-empty {
+  display: grid;
+  place-items: center;
+  border-style: dashed;
+  background: transparent;
+}
+.empty {
+  margin: 0;
+  color: var(--soft);
+  font-size: 14px;
+  text-align: center;
+}
+.tile,
+.mention {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+}
+.tile .listen,
+.tile .problem,
+.mention .problem {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  margin: 0;
+}
+.tile .listen:empty,
+.problem:empty {
+  display: none;
+}
+.about span,
+.choose span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+#swap-mentions {
+  flex: 1 1 auto;
+  min-height: 72px;
+  max-width: none;
+  margin: 0;
+  padding: 0 16px 8px;
+  overflow-y: auto;
+}
+.mention {
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+/* Chosen is not playing: a chosen row is filled and ticked, a playing one only has the border. */
+.mention.is-chosen {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+}
+.mention.is-chosen .choose .title::before {
+  content: '✓ ';
+  color: var(--accent);
+}
+.mention.is-playing,
+.tile.is-playing {
+  border-color: var(--accent);
+}
+.choose {
+  min-width: 0;
+  min-height: 64px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.swap-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+.swap-end .problem {
+  flex: 1 1 100%;
+  margin: 0;
+}
 .is-missing {
   border-style: dashed;
   background: transparent;
@@ -213,5 +441,34 @@ a {
   .listen {
     grid-column: 1 / -1;
     justify-content: flex-start;
+  }
+  .mention {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .mention .listen {
+    grid-column: 1 / -1;
+  }
+  .swap-pair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .slot {
+    min-height: 0;
+    padding: 8px;
+  }
+}
+/* A window too short to hold the two songs, some mentions and the buttons at once: nothing is
+   pinned, and the dialog scrolls as a whole, so every part of it can be reached. */
+@media (max-height: 620px) {
+  dialog[open] {
+    overflow-y: auto;
+  }
+  .swap-top {
+    max-height: none;
+    overflow-y: visible;
+  }
+  #swap-mentions {
+    flex: none;
+    overflow-y: visible;
   }
 }

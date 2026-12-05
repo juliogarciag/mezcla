@@ -12,6 +12,7 @@ import {
   IDLE_SECONDS,
   openPreviewPage,
   PREVIEW_PORT,
+  readCurrentPreview,
   showPreview,
   startServerProcess,
   stopPreview,
@@ -23,19 +24,23 @@ import { readInput, runScript } from './lib/script.mjs';
  * served by a small server on this machine that this script starts when none runs; the page that
  * is open changes in place.
  *
- *   echo '{ "name": "...", "songs": [...] }' | node preview.mjs [--no-open]
+ *   echo '{ "name": "...", "songs": [...], "mentions": [...] }' | node preview.mjs [--no-open]
+ *   node preview.mjs --state
  *   node preview.mjs --stop
  *
- * Input, on standard input: { "name", "songs" }, each song as search.mjs printed it. Output, as
- * JSON: where the page is, how many songs have a clip, and whether the server was started and
- * the page opened. `--port <n>` asks for another port than 8792 and `--idle-seconds <n>` for a
- * shorter wait than 30 minutes before the server stops by itself. Of the config it reads one
- * setting, which browser the page opens in, and neither the key nor the sign-in; it asks Apple
- * nothing and changes nothing in the library.
+ * Input, on standard input: { "name", "songs" }, each song as search.mjs printed it; "mentions",
+ * as many songs the page may swap in, in the same shape; and "revision", the one `--state`
+ * printed, when the list was made from what the page showed. Output, as JSON: where the page is,
+ * how many songs have a clip, and whether the server was started and the page opened. `--state`
+ * takes no input and prints the list as the page shows it, with the swaps made there. `--port
+ * <n>` asks for another port than 8792 and `--idle-seconds <n>` for a shorter wait than 30
+ * minutes before the server stops by itself. Of the config it reads one setting, which browser
+ * the page opens in, and neither the key nor the sign-in; it asks Apple nothing and changes
+ * nothing in the library.
  */
 
 const USAGE =
-  'preview.mjs takes --no-open, --stop, --port <n> and --idle-seconds <n>: the list goes on standard input.';
+  'preview.mjs takes --no-open, --state, --stop, --port <n> and --idle-seconds <n>, and --state or --stop alone: the list goes on standard input.';
 
 runScript(async () => {
   const options = readOptions(process.argv.slice(2));
@@ -46,6 +51,11 @@ runScript(async () => {
   });
   if (options.shouldStop) {
     console.log(JSON.stringify(await stopPreview(recordDirectory), null, 2));
+    return;
+  }
+  if (options.shouldReadState) {
+    // One line: a long list is read whole, not cut where a screen ends.
+    console.log(JSON.stringify(await readCurrentPreview(recordDirectory)));
     return;
   }
   const preview = readPreview(await readInput());
@@ -68,13 +78,21 @@ runScript(async () => {
 });
 
 /**
+ * @typedef {object} PreviewOptions
+ * @property {boolean} shouldOpen
+ * @property {boolean} shouldStop
+ * @property {boolean} shouldReadState
+ * @property {number} port
+ * @property {number} idleSeconds
+ *
  * @param {string[]} args
- * @returns {{ shouldOpen: boolean, shouldStop: boolean, port: number, idleSeconds: number }}
+ * @returns {PreviewOptions}
  */
 function readOptions(args) {
   const options = {
     shouldOpen: true,
     shouldStop: false,
+    shouldReadState: false,
     port: PREVIEW_PORT,
     idleSeconds: IDLE_SECONDS,
   };
@@ -84,6 +102,8 @@ function readOptions(args) {
       options.shouldOpen = false;
     } else if (option === '--stop') {
       options.shouldStop = true;
+    } else if (option === '--state') {
+      options.shouldReadState = true;
     } else if (option === '--port') {
       position += 1;
       options.port = readPort(args[position]);
@@ -94,6 +114,12 @@ function readOptions(args) {
     } else {
       throw new Error(USAGE);
     }
+  }
+  // Each of the two takes no list and does one thing: with anything else it is a mistake.
+  const isAlone = args.length === 1;
+  const isMixed = (options.shouldStop || options.shouldReadState) && !isAlone;
+  if (isMixed) {
+    throw new Error(USAGE);
   }
   return options;
 }

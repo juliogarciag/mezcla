@@ -1,6 +1,8 @@
 # Mezcla
 
-A Claude Code skill that builds a playlist with you in conversation and saves it to Apple Music. Claude picks and revises the songs; a few small scripts look them up in Apple Music's catalog, let you listen to them before anything is saved, and save the playlist into a `mezcla` folder of your library. There is no server of ours and nothing to deploy: your Apple key and your Apple Music sign-in stay on your machine and go to Apple only.
+A Claude Code skill that builds a playlist with you in a conversation and saves it to Apple Music. It allows you to listen to the songs' previews, and choose whatever songs you want.
+
+You have to get an Apple Developer Program membership, or ask someone for one.
 
 ## What you need
 

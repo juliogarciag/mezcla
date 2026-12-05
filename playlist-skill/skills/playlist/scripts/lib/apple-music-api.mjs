@@ -103,9 +103,12 @@ export async function requestAppleMusic(session, path, options = {}) {
       );
     }
     if (response.status === 403) {
+      // Which request and what Apple said: a 403 to a write alone is not a sign-in that ended.
+      const errors = await readAppleErrors(response);
+      const errorText = errors === '' ? '' : `: ${errors}`;
       throw new AppleMusicError(
         'session_ended',
-        'Apple Music refused the stored sign-in (status 403). Run connect.mjs to sign in again. If it keeps happening, the Apple ID may have no Apple Music subscription, or Sync Library may be off.',
+        `Apple Music refused the stored sign-in (status 403 to ${name}${errorText}). Run connect.mjs to sign in again; a save refused once has gone through on the next try, so try that first. If it keeps happening, the Apple ID may have no Apple Music subscription, or Sync Library may be off.`,
       );
     }
     const isMissing = response.status === 404 && options.isMissingAllowed === true;

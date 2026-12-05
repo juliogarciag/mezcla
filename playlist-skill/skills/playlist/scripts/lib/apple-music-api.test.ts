@@ -48,6 +48,16 @@ describe('requestAppleMusic', () => {
     );
   });
 
+  it('names the request Apple refused and what Apple said, on a 403', async () => {
+    const apple = makeAppleStub(() =>
+      Response.json({ errors: [{ code: '40300', title: 'Forbidden' }] }, { status: 403 }),
+    );
+
+    await expect(
+      requestAppleMusic(apple.session, '/v1/me/library/playlists', { body: {} }),
+    ).rejects.toThrow('status 403 to POST /v1/me/library/playlists: 40300 / Forbidden');
+  });
+
   it('answers null to a 404 only when asked to', async () => {
     const apple = makeAppleStub(() => undefined);
 

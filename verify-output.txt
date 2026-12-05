@@ -1,0 +1,17 @@
+PASS  exits 0 with nothing on stderr
+PASS  prints songCount 5, clipCount 2, isOpened false
+PASS  the page is where it says, under the temporary folder
+PASS  the page is outside the repository and the config folder
+PASS  the page is readable by the user only
+PASS  the config folder was not created
+PASS  five songs are listed
+PASS  two clips, three links, no cover, the one differing match says what was asked for
+PASS  the miss and the songs without a clip say so
+PASS  markup in the name and a title is text
+PASS  no address that is not https on Apple reaches the page
+PASS  no word of a key or a token
+PASS  a path on the command line is refused, even with a good list piped in
+PASS  a TMPDIR inside a config folder reached through a link is refused
+PASS  a TMPDIR that is not there fails in words
+PASS  a TMPDIR inside the skill is refused and nothing is written there
+0 failed

@@ -1,0 +1,3 @@
+type system init
+plugins [{'name': 'mezcla', 'path': '/Users/julio/dev/projects/mezcla/.worktrees/15-preview-page/playlist-skill', 'source': 'mezcla@inline', 'version': '0.1.0'}]
+skills ['mezcla:playlist']

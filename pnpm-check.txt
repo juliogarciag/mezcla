@@ -1,0 +1,36 @@
+
+> mezcla@0.0.0 check /Users/julio/dev/projects/mezcla/.worktrees/15-preview-page
+> pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm knip
+
+
+> mezcla@0.0.0 test /Users/julio/dev/projects/mezcla/.worktrees/15-preview-page
+> vitest run
+
+
+ RUN  v5.1.2 /Users/julio/dev/projects/mezcla/.worktrees/15-preview-page
+
+
+ Test Files  11 passed (11)
+      Tests  142 passed (142)
+   Start at  23:01:34
+   Duration  605ms (tests 65%, transform 20%, import 11%, worker 3%)
+
+
+> mezcla@0.0.0 typecheck /Users/julio/dev/projects/mezcla/.worktrees/15-preview-page
+> tsc --noEmit
+
+
+> mezcla@0.0.0 lint /Users/julio/dev/projects/mezcla/.worktrees/15-preview-page
+> eslint .
+
+
+> mezcla@0.0.0 format:check /Users/julio/dev/projects/mezcla/.worktrees/15-preview-page
+> prettier --check .
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> mezcla@0.0.0 knip /Users/julio/dev/projects/mezcla/.worktrees/15-preview-page
+> knip
+
+exit 0

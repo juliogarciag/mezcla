@@ -1,0 +1,10 @@
+{
+  "name": "Sunday, slowly <script>alert('name')</script>",
+  "songs": [
+    { "title": "Hyperballad", "artist": "Björk", "match": { "id": "1", "title": "Hyperballad", "artist": "Björk", "album": "Post", "releaseDate": "1995-06-13", "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview0/v4/made-up/clip-1.m4a", "songUrl": "https://music.apple.com/us/album/made-up/1?i=1", "artworkUrl": null } },
+    { "title": "Under Pressure", "artist": "Queen", "match": { "id": "2", "title": "Under Pressure (Remastered 2011) <img src=x onerror=alert(1)>", "artist": "Queen & David Bowie", "album": "Hot Space \"Deluxe\"", "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview0/v4/made-up/clip-2.m4a", "songUrl": "https://music.apple.com/us/album/made-up/2?i=2", "artworkUrl": null } },
+    { "title": "No Clip Song", "artist": "Quiet Band", "match": { "id": "3", "title": "No Clip Song", "artist": "Quiet Band", "album": null, "previewUrl": null, "songUrl": "https://music.apple.com/us/album/made-up/3?i=3", "artworkUrl": null } },
+    { "title": "Bad Addresses", "artist": "Somebody", "match": { "id": "4", "title": "Bad Addresses", "artist": "Somebody", "album": "Dropped", "previewUrl": "https://evil.example/clip.m4a", "songUrl": "javascript:alert(document.domain)", "artworkUrl": "http://is1-ssl.mzstatic.com/cover.jpg" } },
+    { "title": "A Song The Catalog Does Not Have", "artist": "Nobody", "match": null }
+  ]
+}

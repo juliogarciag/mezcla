@@ -23,7 +23,7 @@ const ASKED_TEXT_MAX_LENGTH = 200;
 const CATALOG_TEXT_MAX_LENGTH = 300;
 // What is not text to read: control characters, and the marks that turn the direction of what
 // follows them, which can make a title read as another one.
-const UNREADABLE_CHARACTER = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
+const UNREADABLE_CHARACTER = /[\p{Cc}\u061C\u200B\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu;
 const OPEN_TIMEOUT_MILLISECONDS = 15_000;
 const PAGE_FILE_NAME = 'preview.html';
 const INPUT_SHAPE = '{ "name", "songs" }, each song as search.mjs printed it';
@@ -303,9 +303,9 @@ function readPreviewMatch(match, position) {
     );
   }
   return {
-    title: title.slice(0, CATALOG_TEXT_MAX_LENGTH),
-    artist: artist.slice(0, CATALOG_TEXT_MAX_LENGTH),
-    album: readText(match.album)?.slice(0, CATALOG_TEXT_MAX_LENGTH) ?? null,
+    title: clampText(title),
+    artist: clampText(artist),
+    album: readAlbum(match.album),
     previewUrl: findClipUrl(match.previewUrl),
     songUrl: findSongUrl(match.songUrl),
     artworkUrl: findCoverUrl(match.artworkUrl),
@@ -416,6 +416,23 @@ function encodeHtml(text) {
  */
 function hashSource(content) {
   return `sha256-${createHash('sha256').update(content).digest('base64')}`;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function readAlbum(value) {
+  const album = readText(value);
+  return album === null ? null : clampText(album);
+}
+
+/**
+ * A catalog text cut to what the page shows, by whole characters: an emoji is never halved.
+ * @param {string} text
+ */
+function clampText(text) {
+  return Array.from(text).slice(0, CATALOG_TEXT_MAX_LENGTH).join('');
 }
 
 /**

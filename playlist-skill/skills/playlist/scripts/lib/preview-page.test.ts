@@ -79,8 +79,8 @@ describe('readPreview', () => {
             title: 'Halo',
             artist: 'Beyoncé',
             match: {
-              title: 'a'.repeat(400),
-              artist: 'abc \u202Edcba\u2066 txt.exe',
+              title: `${'a'.repeat(299)}😀x`,
+              artist: 'abc \u202Edcba\u2066 txt\u200F.\u200Bexe',
               album: 'b'.repeat(400),
             },
           },
@@ -90,8 +90,8 @@ describe('readPreview', () => {
 
     expect(preview.name).toBe('Li st');
     expect(preview.songs[0]?.match).toMatchObject({
-      title: 'a'.repeat(300),
-      artist: 'abc  dcba  txt.exe',
+      title: `${'a'.repeat(299)}😀`,
+      artist: 'abc  dcba  txt . exe',
       album: 'b'.repeat(300),
     });
   });
@@ -310,6 +310,22 @@ describe('buildPreviewPage', () => {
     expect(paused).toEqual([]);
     listeners[0]?.handlePlay({ target: clips[1] });
     expect(paused).toEqual(['first', 'third']);
+  });
+
+  it('says what was asked for only under a match spelled another way, case and width aside', () => {
+    const page = buildPreviewPage({
+      name: 'List',
+      songs: [
+        { title: 'halo', artist: 'ＢＥＹＯＮＣÉ', match: HALO },
+        { title: 'Halo', artist: 'Beyoncé', match: { ...HALO, title: 'Halo (Live)' } },
+        { title: 'Halo', artist: 'Beyoncé', match: { ...HALO, artist: 'Cover Band' } },
+      ],
+    });
+
+    const rows = readRows(page);
+    expect(rows[0]).not.toContain('class="asked"');
+    expect(rows[1]).toContain('<p class="asked">Asked for: Halo by Beyoncé</p>');
+    expect(rows[2]).toContain('<p class="asked">Asked for: Halo by Beyoncé</p>');
   });
 
   it('is the same page for the same list: nothing of the moment or the machine is in it', () => {

@@ -86,7 +86,7 @@ node ${CLAUDE_SKILL_DIR}/scripts/preview.mjs <<'JSON'
 JSON
 ```
 
-`name` is at most 100 characters and `songs` holds 1 to 300. The script takes nothing on its command line. It writes one HTML file into a new temporary folder, opens it in the default browser and prints `{ pagePath, songCount, clipCount, isOpened }`: `clipCount` is how many songs have a clip to play. Tell the user the page is open and how many songs have a clip; when `isOpened` is false, give them `pagePath` to open themselves. Every run writes a new page and opens a new tab: the older one shows the older list.
+`name` is at most 100 characters and `songs` holds 1 to 300. Give it nothing on its command line. It writes one HTML file into a new temporary folder, opens it in the default browser and prints `{ pagePath, songCount, clipCount, isOpened }`: `clipCount` is how many songs have a clip to play. Tell the user the page is open and how many songs have a clip; when `isOpened` is false, give them `pagePath` to open themselves. Every run writes a new page and opens a new tab: the older one shows the older list.
 
 The script reads no config and asks Apple nothing, so it works before the user has signed in again and it never fails for a key. It keeps only addresses that are `https` on Apple's hosts for clips, covers and song pages: any other is dropped and its song shown without it. An address you miscopied may still pass and play nothing, so copy them whole. Under a match that is spelled another way than what was asked for, the page says what was asked for. The clips are Apple's and public; how long an address keeps working Apple does not say, so a page is for this session, and a list picked up another day is searched again.
 

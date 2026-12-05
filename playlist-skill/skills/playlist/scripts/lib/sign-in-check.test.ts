@@ -171,10 +171,7 @@ function makeAppleStub(options: { isRefused?: boolean; folderNames?: string[] })
     if (url.pathname === '/v1/me/library/playlists') {
       return Response.json({ data: [] });
     }
-    if (url.searchParams.has('filter[identity]')) {
-      return Response.json({ data: [{ id: 'p.playlistsroot' }] });
-    }
-    if (url.pathname.endsWith('/children')) {
+    if (url.pathname === '/v1/me/library/playlist-folders') {
       return Response.json({ data: folders });
     }
     return Response.json({ errors: [{ title: 'Not found' }] }, { status: 404 });

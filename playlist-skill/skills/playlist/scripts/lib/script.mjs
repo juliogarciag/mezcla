@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+
 import {
   ConfigError,
   getConfigDirectory,
@@ -6,6 +8,7 @@ import {
   writeSetupFiles,
 } from './config.mjs';
 import { buildDeveloperToken } from './developer-token.mjs';
+import { getUserTokenPath, readUserToken } from './user-token.mjs';
 
 /**
  * What every script starts and ends with: a developer token signed from the user's config, and
@@ -24,6 +27,47 @@ export async function loadDeveloperToken(configDirectory) {
     privateKey: await readPrivateKey(config),
     timestamp: Date.now(),
   });
+}
+
+/**
+ * What requests to Apple need: a developer token signed now, and the stored sign-in. Throws when
+ * nobody has signed in yet.
+ * @param {string} configDirectory
+ * @returns {Promise<import('./apple-music-api.mjs').AppleMusicSession & { connectedAt: number }>}
+ */
+export async function loadSession(configDirectory) {
+  const developerToken = await loadDeveloperToken(configDirectory);
+  const signIn = await readUserToken(configDirectory);
+  if (signIn === null) {
+    throw new Error(
+      `There is no Apple Music sign-in at ${getUserTokenPath(configDirectory)}. Run connect.mjs first.`,
+    );
+  }
+  return {
+    developerToken,
+    userToken: signIn.userToken,
+    connectedAt: signIn.connectedAt,
+    fetchApple: fetch,
+  };
+}
+
+/**
+ * A script's input: the file named as its first argument, or what is piped to it.
+ * @param {string[]} argv
+ */
+export async function readInput(argv) {
+  const path = argv.slice(2).find((argument) => !argument.startsWith('--'));
+  if (path !== undefined) {
+    return readFile(path, 'utf8');
+  }
+  if (process.stdin.isTTY) {
+    throw new Error('Give the JSON as a file path, or pipe it in.');
+  }
+  let text = '';
+  for await (const chunk of process.stdin.setEncoding('utf8')) {
+    text += chunk;
+  }
+  return text;
 }
 
 /**

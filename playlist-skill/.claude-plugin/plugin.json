@@ -1,0 +1,7 @@
+{
+  "name": "mezcla",
+  "description": "Build a playlist in conversation and save it to Apple Music, with your own Apple key.",
+  "version": "0.1.0",
+  "author": { "name": "juliogarciag" },
+  "repository": "https://github.com/juliogarciag/mezcla"
+}

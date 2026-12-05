@@ -1,4 +1,5 @@
-import { fetchAppleMusic, readAppleErrors, readFirstId } from './apple-music-api.mjs';
+import { API_URL, fetchAppleMusic, readAppleErrors, readFirstId } from './apple-music-api.mjs';
+import { FOLDER_NAME } from './library.mjs';
 
 /**
  * Whether the stored sign-in works on Apple's API from a script, and what there is to know about
@@ -6,8 +7,6 @@ import { fetchAppleMusic, readAppleErrors, readFirstId } from './apple-music-api
  * Apple's own error text, never a token.
  */
 
-const API_URL = 'https://api.music.apple.com';
-const FOLDER_NAME = 'mezcla';
 const MILLISECONDS_IN_DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -42,26 +41,10 @@ export async function checkSignIn(options) {
   const playlists = await requestApple(session, 'GET', '/v1/me/library/playlists?limit=1');
   lines.push(playlists.line);
 
-  // How a library's folders are listed is not in Apple's reference: these say what it answers.
+  // How a library's folders are listed is not in Apple's reference: this says what it answers.
   const folders = await requestApple(session, 'GET', '/v1/me/library/playlist-folders');
   lines.push(`${folders.line} (${summarizeFolders(folders.body)})`);
-  const root = await requestApple(
-    session,
-    'GET',
-    '/v1/me/library/playlist-folders?filter[identity]=playlistsroot',
-  );
-  const rootId = readFirstId(root.body);
-  lines.push(`${root.line} (root folder: ${rootId === null ? 'none' : 'found'})`);
-  let hasFolder = hasOwnFolder(folders.body);
-  if (rootId !== null) {
-    const children = await requestApple(
-      session,
-      'GET',
-      `/v1/me/library/playlist-folders/${encodeURIComponent(rootId)}/children`,
-    );
-    lines.push(`${children.line} (${summarizeFolders(children.body)})`);
-    hasFolder ||= hasOwnFolder(children.body);
-  }
+  const hasFolder = hasOwnFolder(folders.body);
 
   const shouldCreate = options.shouldCreateFolder && !hasFolder;
   if (shouldCreate) {

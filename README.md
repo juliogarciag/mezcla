@@ -44,9 +44,9 @@ claude plugin marketplace update mezcla
 claude plugin update mezcla@mezcla
 ```
 
-The first command fetches this repository's current list, the second installs what it lists. Then start a new Claude Code session, or type `/reload-plugins` in the one that is open. When there is nothing new, the second command says the plugin is already at the latest version, and names a commit.
+The first command fetches this repository's marketplace file as it is now, the second installs the plugin it lists. Both are needed: without the first, the second compares with the copy fetched last time and says there is nothing new. Then start a new Claude Code session, or type `/reload-plugins` in the one that is open. When there is nothing new, the second command says the plugin is already at the latest version, and names a commit.
 
-Claude Code does not update a plugin from GitHub by itself unless you turn that on: in a session, `/plugin`, the Marketplaces tab, `mezcla`, auto-update.
+Claude Code does not update this plugin by itself unless you turn that on: in a session, `/plugin`, the Marketplaces tab, `mezcla`, auto-update.
 
 An install made as a personal skill is the checkout itself: `git pull` in it.
 

@@ -24,6 +24,7 @@ describe('the two manifests', () => {
     }
   });
 
+  // A rename breaks every install that exists (AGENTS.md, the skill's rules).
   it('keep the names a user typed to install the skill', async () => {
     const pluginManifest = await readManifest('.claude-plugin/plugin.json');
     const marketplace = await readManifest('../.claude-plugin/marketplace.json');

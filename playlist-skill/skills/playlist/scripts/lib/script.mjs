@@ -9,8 +9,9 @@ import { buildDeveloperToken } from './developer-token.mjs';
 import { getUserTokenPath, readUserToken } from './user-token.mjs';
 
 /**
- * What every script starts and ends with: a developer token signed from the user's config, and
- * failures told in words, with the files to fill in written when there is no config.
+ * What the scripts share: a developer token signed from the user's config for those that talk to
+ * Apple, the input piped to a script, and failures told in words, with the files to fill in
+ * written when there is no config.
  */
 
 /**
@@ -50,7 +51,7 @@ export async function loadSession(configDirectory) {
 }
 
 /**
- * A script's input: what is piped to it. Nothing is read from a path, so a script opens no file
+ * A script's input: what is piped to it. Nothing is read from a path, so a script reads no file
  * but the ones in the config folder.
  */
 export async function readInput() {

@@ -9,7 +9,7 @@
 // Test files are entries, so `export const __testing__` is in use as long as a test imports it.
 {
   "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-  // The skill starts at its four scripts: Node runs each by its path, and no file imports them.
+  // The skill starts at its scripts: Node runs each by its path, and no file imports them.
   "entry": ["playlist-skill/skills/playlist/scripts/*.mjs"],
   "project": ["playlist-skill/**/*.{mjs,ts}"],
 }

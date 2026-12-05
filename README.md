@@ -1,6 +1,6 @@
 # Mezcla
 
-A Claude Code skill that builds a playlist with you in conversation and saves it to Apple Music. Claude picks and revises the songs; four small scripts look them up in Apple Music's catalog and save the playlist into a `mezcla` folder of your library. There is no server and nothing to deploy: your Apple key and your Apple Music sign-in stay on your machine and go to Apple only.
+A Claude Code skill that builds a playlist with you in conversation and saves it to Apple Music. Claude picks and revises the songs; five small scripts look them up in Apple Music's catalog, let you listen to them before anything is saved, and save the playlist into a `mezcla` folder of your library. There is no server and nothing to deploy: your Apple key and your Apple Music sign-in stay on your machine and go to Apple only.
 
 ## What you need
 
@@ -46,7 +46,11 @@ A sign-in lasts until Apple ends it, and Apple does not say how long that is. Wh
 
 ## Use
 
-Ask Claude Code for a playlist ("make me a playlist for a slow Sunday"), or type `/mezcla:playlist` (`/playlist` when installed as a personal skill). It proposes a list, matches it in the catalog, shows what was not found or is not the song asked for, revises with you, and saves when you say yes. The save is the one step the skill does not pre-approve, so Claude Code asks you before it runs, unless your own permission settings already allow it.
+Ask Claude Code for a playlist ("make me a playlist for a slow Sunday"), or type `/mezcla:playlist` (`/playlist` when installed as a personal skill). It proposes a list, matches it in the catalog, shows what was not found or is not the song asked for, revises with you, and saves when you say yes.
+
+To hear the list before it is saved, every matched song comes with a link to Apple's clip of it, about 30 seconds, and Claude offers a preview page: one HTML file, written to a temporary folder and opened in your default browser, with each song's cover, a player for its clip and a link to it in Apple Music. Songs with no match or no clip are listed as such. Say in the conversation what to change, and the page is written again for the revised list. Writing and opening the page is pre-approved, like the search: after your first yes, Claude opens it again on each revision without asking. The page holds none of your keys, loads nothing but Apple's clips and covers, and sends nothing back. A page is for the session: Apple does not say how long a clip's address keeps working.
+
+The save is the one step the skill does not pre-approve, so Claude Code asks you before it runs, unless your own permission settings already allow it.
 
 ## The scripts
 
@@ -57,6 +61,7 @@ They are in `playlist-skill/skills/playlist/scripts/`, plain `.mjs` that Node ru
 | `connect.mjs` | The one-time sign-in. `--port <n>` (8791), `--no-open`. |
 | `check.mjs` | Whether Apple accepts the key and the sign-in. It changes nothing at Apple, and its output holds no secret. |
 | `search.mjs` | Songs as JSON on standard input, catalog matches as JSON out. `--alternatives` lists other results for every song. |
+| `preview.mjs` | A name and the matched songs as JSON on standard input, a page to listen to them on, opened in the default browser. `--no-open` only writes it. It reads no config and asks Apple nothing. |
 | `save.mjs` | A name and catalog ids as JSON on standard input, a playlist in the `mezcla` folder. |
 
 `MEZCLA_CONFIG_DIR` moves `~/.config/mezcla` somewhere else.

@@ -25,7 +25,8 @@ const PAGE_LIMIT = 30;
 const LISTED_NAME_LIMIT = 20;
 // What a name from the library is shown without: control characters, and the marks that turn
 // text around or hide in it. JSON escapes the rest of what could break a line.
-const UNSHOWN_CHARACTERS = /[\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
+const UNSHOWN_CHARACTERS =
+  /[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 
 /**
  * @typedef {object} PlaylistToSave
@@ -280,7 +281,9 @@ async function fetchFolderPlaylists(session, folderId) {
     path: `/v1/me/library/playlist-folders/${folderId}/children`,
     description: `the ${FOLDER_NAME} folder`,
   });
-  return children.filter(isPlaylist).map((child) => ({
+  // A playlist that came on two pages, the folder having changed between them, is one playlist.
+  const playlists = new Map(children.filter(isPlaylist).map((child) => [child.id, child]));
+  return [...playlists.values()].map((child) => ({
     id: child.id,
     name: typeof child.attributes?.name === 'string' ? child.attributes.name : '',
     canEdit: child.attributes?.canEdit !== false,
@@ -432,9 +435,7 @@ async function fetchItems(session, list) {
     }
   }
   if (path !== null) {
-    throw new Error(
-      buildUnreadMessage(list.description, `it has more than ${PAGE_LIMIT * PAGE_SIZE} entries`),
-    );
+    throw new Error(buildUnreadMessage(list.description, `it is longer than ${PAGE_LIMIT} pages`));
   }
   return items;
 }

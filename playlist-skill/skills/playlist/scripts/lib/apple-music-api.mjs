@@ -71,8 +71,9 @@ function fetchAppleMusic(session, url, init) {
 /**
  * A request whose answer is wanted as JSON: sent again when Apple says it came too fast, and
  * failed with an AppleMusicError when Apple refuses the sign-in, cannot be reached or answers
- * with an error. A `body` is sent as JSON with a POST. With `isMissingAllowed`, a 404 is an
- * answer, null, and not a failure.
+ * with an error or, to a read, with nothing. A `body` is sent as JSON with a POST, and null is
+ * the answer of a write Apple answers with nothing. With `isMissingAllowed`, a 404 is an answer,
+ * null, and not a failure: a read answers null for a 404 only.
  * @param {AppleMusicSession} session
  * @param {string} path
  * @param {{ body?: unknown, isMissingAllowed?: boolean }} options
@@ -140,8 +141,14 @@ export async function requestAppleMusic(session, path, options = {}) {
     } catch {
       throw new AppleMusicError('unavailable', buildUnreachableMessage(name, hasBody));
     }
-    // A success with nothing in it, which Apple gives to some writes.
-    if (text.trim() === '') {
+    // A success with nothing in it, which Apple gives to some writes. To a read it is no answer:
+    // taken for one, it would be read as a list with nothing on it.
+    const isEmpty = text.trim() === '' || text.trim() === 'null';
+    const isEmptyRead = isEmpty && !hasBody;
+    if (isEmptyRead) {
+      throw new AppleMusicError('unavailable', `Apple Music gave an empty answer to ${name}.`);
+    }
+    if (isEmpty) {
       return null;
     }
     try {

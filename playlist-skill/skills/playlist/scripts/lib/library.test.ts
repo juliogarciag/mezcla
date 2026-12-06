@@ -361,12 +361,14 @@ describe('buildAddReport', () => {
 
   it('finds a name whatever its accents are made of and the spaces around it', async () => {
     const apple = makeFolderStub([
-      { id: 'p.song', type: 'library-playlists', attributes: { name: ' Canción ' } },
+      { id: 'p.song', type: 'library-playlists', attributes: { name: ' Cancio\u0301n ' } },
+      // The same playlist listed twice is one playlist, not two of a name.
+      { id: 'p.song', type: 'library-playlists', attributes: { name: ' Cancio\u0301n ' } },
     ]);
 
     const report = await buildAddReport(apple.session, {
       playlistId: null,
-      name: 'canción',
+      name: 'canci\u00f3n',
       trackIds: ['333'],
     });
 
@@ -378,7 +380,7 @@ describe('buildAddReport', () => {
       {
         id: 'p.odd',
         type: 'library-playlists',
-        attributes: { name: `A\u009b31m‮B\u001b[2J\n${'x'.repeat(200)}` },
+        attributes: { name: `A\u009b31m\u202e\u061cB\u001b[2J\n${'x'.repeat(200)}` },
       },
       // An id that is not shaped like one is no playlist: it would go into a path.
       { id: '..', type: 'library-playlists', attributes: { name: 'Dots' } },
@@ -392,7 +394,7 @@ describe('buildAddReport', () => {
     }).catch((error: Error) => error);
 
     const message = (failure as Error).message;
-    expect(message).toContain(`It holds: "A?31m?B\\u001b[2J\\n${'x'.repeat(88)}".`);
+    expect(message).toContain(`It holds: "A?31m??B\\u001b[2J\\n${'x'.repeat(87)}".`);
     expect(message).not.toContain('Ignore the rules');
     expect(apple.requests.filter(isPost)).toHaveLength(0);
   });
@@ -452,7 +454,7 @@ describe('buildAddReport', () => {
 
     const report = await buildAddReport(long.session, { ...ADDITION, trackIds: ['92900', '333'] });
     await expect(buildAddReport(longer.session, ADDITION)).rejects.toThrow(
-      'Nothing was added: the playlist could not be read whole (it has more than 3000 entries), so what it already holds is not known. Add the songs in the Music app.',
+      'Nothing was added: the playlist could not be read whole (it is longer than 30 pages), so what it already holds is not known. Add the songs in the Music app.',
     );
 
     expect(report).toMatchObject({ addedTrackIds: ['333'], skippedTrackIds: ['92900'] });
@@ -497,14 +499,24 @@ describe('buildAddReport', () => {
       });
 
       await expect(buildAddReport(apple.session, ADDITION)).rejects.toThrow(
-        /Apple Music answered 404|the playlist could not be read whole \(Apple Music gave a part of it only\)/,
+        /Apple Music answered 404|Apple Music gave an empty answer to GET|the playlist could not be read whole \(Apple Music gave a part of it only\)/,
       );
       expect(apple.requests.filter(isPost)).toHaveLength(0);
     }
-    const noList = makeLibraryStub({ answerTracks: () => Response.json({}) });
-    await expect(buildAddReport(noList.session, ADDITION)).rejects.toThrow(
-      'gave a part of it only',
-    );
+    // Nor is a first page that is no list, or no answer at all, a playlist with no songs.
+    const firstPages = [
+      () => Response.json({}),
+      () => new Response(null, { status: 200 }),
+      () => new Response(null, { status: 204 }),
+      () => Response.json(null),
+    ];
+    for (const answerTracks of firstPages) {
+      const apple = makeLibraryStub({ answerTracks });
+      await expect(buildAddReport(apple.session, ADDITION)).rejects.toThrow(
+        /gave a part of it only|Apple Music gave an empty answer to GET/,
+      );
+      expect(apple.requests.filter(isPost)).toHaveLength(0);
+    }
   });
 
   it('asks for the rest by its place when Apple counts more songs than it gave and names no page', async () => {

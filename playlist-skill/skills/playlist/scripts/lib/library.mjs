@@ -23,6 +23,9 @@ const PAGE_SIZE = 100;
 const PAGE_LIMIT = 30;
 // How many of the folder's playlists a message names when the one asked for is not there.
 const LISTED_NAME_LIMIT = 20;
+// What a name from the library is shown without: control characters, and the marks that turn
+// text around or hide in it. JSON escapes the rest of what could break a line.
+const UNSHOWN_CHARACTERS = /[\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g;
 
 /**
  * @typedef {object} PlaylistToSave
@@ -224,10 +227,15 @@ export async function buildAddReport(session, addition) {
   const folderId = await findFolderId(session);
   if (folderId === null) {
     throw new Error(
-      `Your library has no ${FOLDER_NAME} folder, so no playlist to add to: save.mjs makes one.`,
+      `Nothing was added: no ${FOLDER_NAME} folder was found in your library, so no playlist to add to. One made by a save a moment ago can take a minute to show up.`,
     );
   }
   const playlist = findPlaylist(await fetchFolderPlaylists(session, folderId), addition);
+  if (!playlist.canEdit) {
+    throw new Error(
+      `Nothing was added: Apple Music says the playlist ${buildQuotedName(playlist.name)} cannot be changed. Songs are added to a playlist of your own only.`,
+    );
+  }
   const heldTrackIds = await fetchHeldTrackIds(session, playlist.id);
   const addedTrackIds = addition.trackIds.filter((id) => !heldTrackIds.has(id));
   const skippedTrackIds = addition.trackIds.filter((id) => heldTrackIds.has(id));
@@ -238,7 +246,7 @@ export async function buildAddReport(session, addition) {
   }
   return {
     playlistId: playlist.id,
-    name: playlist.name,
+    name: buildPrintedName(playlist.name),
     folder: FOLDER_NAME,
     position: 'end',
     addedCount: addedTrackIds.length,
@@ -251,6 +259,7 @@ export async function buildAddReport(session, addition) {
  * @typedef {object} FolderPlaylist
  * @property {string} id
  * @property {string} name
+ * @property {boolean} canEdit False only when Apple says the playlist cannot be changed.
  */
 
 /**
@@ -260,19 +269,28 @@ export async function buildAddReport(session, addition) {
  * @returns {Promise<FolderPlaylist[]>}
  */
 async function fetchFolderPlaylists(session, folderId) {
+  // The id is Apple's and goes into a path: one that is not shaped like an id is not used.
+  if (!PLAYLIST_ID_PATTERN.test(folderId)) {
+    throw new AppleMusicError(
+      'unavailable',
+      `Nothing was added: Apple Music gave the ${FOLDER_NAME} folder an id that cannot be used.`,
+    );
+  }
   const children = await fetchItems(session, {
-    path: `/v1/me/library/playlist-folders/${encodeURIComponent(folderId)}/children`,
+    path: `/v1/me/library/playlist-folders/${folderId}/children`,
     description: `the ${FOLDER_NAME} folder`,
   });
   return children.filter(isPlaylist).map((child) => ({
     id: child.id,
     name: typeof child.attributes?.name === 'string' ? child.attributes.name : '',
+    canEdit: child.attributes?.canEdit !== false,
   }));
 }
 
 /** @param {any} child */
 function isPlaylist(child) {
-  return child?.type === 'library-playlists' && typeof child.id === 'string';
+  const hasPlaylistId = typeof child?.id === 'string' && PLAYLIST_ID_PATTERN.test(child.id);
+  return child?.type === 'library-playlists' && hasPlaylistId;
 }
 
 /**
@@ -287,25 +305,49 @@ function findPlaylist(playlists, addition) {
     const playlist = playlists.find((candidate) => candidate.id === addition.playlistId);
     if (playlist === undefined) {
       throw new Error(
-        `That playlist is not in the ${FOLDER_NAME} folder of your library, and songs are added to no other. A playlist saved a moment ago can take a minute to show up there. ${buildFolderListing(playlists)}`,
+        `Nothing was added: that playlist is not in the ${FOLDER_NAME} folder of your library, and songs are added to no other. A playlist saved a moment ago can take a minute to show up there. ${buildFolderListing(playlists)}`,
       );
     }
     return playlist;
   }
-  const wantedName = (addition.name ?? '').toLowerCase();
-  const namesakes = playlists.filter((candidate) => candidate.name.toLowerCase() === wantedName);
+  const wantedName = buildComparedName(addition.name ?? '');
+  const namesakes = playlists.filter(
+    (candidate) => buildComparedName(candidate.name) === wantedName,
+  );
   if (namesakes.length === 0) {
     throw new Error(
-      `No playlist of that name is in the ${FOLDER_NAME} folder of your library, and songs are added to no other. ${buildFolderListing(playlists)}`,
+      `Nothing was added: no playlist of that name is in the ${FOLDER_NAME} folder of your library, and songs are added to no other. A playlist saved a moment ago can take a minute to show up there. ${buildFolderListing(playlists)}`,
     );
   }
   if (namesakes.length > 1) {
-    const ids = namesakes.map((namesake) => namesake.id).join(', ');
     throw new Error(
-      `${namesakes.length} playlists of that name are in the ${FOLDER_NAME} folder (${ids}), in the order Apple lists them. Rename one in the Music app, or give the "playlistId" of the one meant.`,
+      `Nothing was added: ${namesakes.length} playlists of that name are in the ${FOLDER_NAME} folder, and nothing tells them apart. Rename one in the Music app, then add by its name.`,
     );
   }
   return /** @type {FolderPlaylist} */ (namesakes[0]);
+}
+
+/**
+ * A name as two of them are compared: capitals, spaces around it and the way an accent is
+ * written aside.
+ * @param {string} name
+ */
+function buildComparedName(name) {
+  return name.normalize('NFC').trim().toLowerCase();
+}
+
+/**
+ * A name from the user's library as it is printed: cut to the length a name may have, and without
+ * the characters that could change how a terminal or a reader shows the line.
+ * @param {string} name
+ */
+function buildPrintedName(name) {
+  return name.slice(0, NAME_MAX_LENGTH).replace(UNSHOWN_CHARACTERS, '?');
+}
+
+/** @param {string} name */
+function buildQuotedName(name) {
+  return JSON.stringify(buildPrintedName(name));
 }
 
 /**
@@ -318,7 +360,7 @@ function buildFolderListing(playlists) {
   }
   const names = playlists
     .slice(0, LISTED_NAME_LIMIT)
-    .map((playlist) => JSON.stringify(playlist.name));
+    .map((playlist) => buildQuotedName(playlist.name));
   const rest = playlists.length - names.length;
   const restText = rest > 0 ? `, and ${rest} more` : '';
   return `It holds: ${names.join(', ')}${restText}.`;
@@ -339,11 +381,8 @@ async function fetchHeldTrackIds(session, playlistId) {
   /** @type {Set<string>} */
   const heldTrackIds = new Set();
   for (const track of tracks) {
-    const ids = [
-      track?.attributes?.playParams?.catalogId,
-      track?.attributes?.playParams?.id,
-      track?.id,
-    ];
+    const playParams = track?.attributes?.playParams;
+    const ids = [playParams?.catalogId, playParams?.purchasedId, playParams?.id, track?.id];
     for (const id of ids) {
       if (typeof id === 'string') {
         heldTrackIds.add(id);
@@ -353,16 +392,18 @@ async function fetchHeldTrackIds(session, playlistId) {
   return heldTrackIds;
 }
 
-/** @param {string} playlistId */
+/** @param {string} playlistId An id that passed PLAYLIST_ID_PATTERN. */
 function buildTracksPath(playlistId) {
-  return `/v1/me/library/playlists/${encodeURIComponent(playlistId)}/tracks`;
+  return `/v1/me/library/playlists/${playlistId}/tracks`;
 }
 
 /**
- * Everything a list of the user's library holds, page after page. Throws when it is longer than
- * PAGE_LIMIT pages: an add decided on a part of a list could add a song twice, or miss the
- * playlist that is there. A list Apple answers 404 to is an empty one: it does so for a playlist
- * with no songs.
+ * Everything a list of the user's library holds, page after page. Throws unless the list was
+ * read whole: an add decided on a part of a list could add a song twice, or miss the playlist
+ * that is there. So it throws for a list longer than PAGE_LIMIT pages, for a next page Apple
+ * names that is not a page of this list, for a page that is missing or is no list, and for a page
+ * that holds nothing while Apple says there is more. Only a 404 to the first page is an answer,
+ * an empty list: Apple gives it for a playlist with no songs.
  * @param {import('./apple-music-api.mjs').AppleMusicSession} session
  * @param {{ path: string, description: string }} list
  * @returns {Promise<any[]>}
@@ -373,33 +414,67 @@ async function fetchItems(session, list) {
   /** @type {string | null} */
   let path = `${list.path}?limit=${PAGE_SIZE}`;
   for (let page = 0; page < PAGE_LIMIT && path !== null; page += 1) {
-    const body = await requestAppleMusic(session, path, { isMissingAllowed: true });
-    if (Array.isArray(body?.data)) {
-      items.push(...body.data);
+    const body = await requestAppleMusic(session, path, { isMissingAllowed: page === 0 });
+    const isEmptyList = body === null && page === 0;
+    if (isEmptyList) {
+      return items;
     }
-    path = buildNextPath(list.path, body?.next);
+    const pageItems = body?.data;
+    if (!Array.isArray(pageItems)) {
+      throw new Error(buildUnreadMessage(list.description, 'Apple Music gave a part of it only'));
+    }
+    items.push(...pageItems);
+    path = buildNextPath(list, { next: body.next, total: body.meta?.total, count: items.length });
+    // A page with nothing on it and more to come would be asked for again and again.
+    const isStuck = pageItems.length === 0 && path !== null;
+    if (isStuck) {
+      throw new Error(buildUnreadMessage(list.description, 'Apple Music gave a part of it only'));
+    }
   }
   if (path !== null) {
     throw new Error(
-      `Nothing was added: ${list.description} is too long to read whole (more than ${PAGE_LIMIT * PAGE_SIZE} entries), so what it already holds is not known. Add the songs in the Music app.`,
+      buildUnreadMessage(list.description, `it has more than ${PAGE_LIMIT * PAGE_SIZE} entries`),
     );
   }
   return items;
 }
 
 /**
- * The path of a list's next page, or null when Apple names none. Apple gives it as a path on its
- * own API with the place to go on from; only a page of the same list is followed.
- * @param {string} listPath
- * @param {unknown} next
+ * The path of a list's next page, or null when the list has been read whole. Apple gives the
+ * next page as a path on its own API with the place to go on from, and only a page of the same
+ * list is followed: any other throws. When Apple names none but counts more entries than were
+ * read, the next page is asked for by its place.
+ * @param {{ path: string, description: string }} list
+ * @param {{ next: unknown, total: unknown, count: number }} page
  * @returns {string | null}
  */
-function buildNextPath(listPath, next) {
-  const isSameList = typeof next === 'string' && next.startsWith(`${listPath}?`);
-  if (!isSameList) {
-    return null;
+function buildNextPath(list, page) {
+  const query = new URLSearchParams();
+  const hasNext = page.next !== undefined && page.next !== null;
+  if (hasNext) {
+    const isSameList = typeof page.next === 'string' && page.next.startsWith(`${list.path}?`);
+    if (!isSameList) {
+      throw new Error(
+        buildUnreadMessage(list.description, 'Apple Music named a next page that is not its own'),
+      );
+    }
+    const nextQuery = /** @type {string} */ (page.next).slice(list.path.length + 1);
+    new URLSearchParams(nextQuery).forEach((value, key) => query.set(key, value));
+  } else {
+    const hasMore = typeof page.total === 'number' && page.total > page.count;
+    if (!hasMore) {
+      return null;
+    }
+    query.set('offset', String(page.count));
   }
-  const query = new URLSearchParams(/** @type {string} */ (next).slice(listPath.length + 1));
   query.set('limit', String(PAGE_SIZE));
-  return `${listPath}?${query}`;
+  return `${list.path}?${query}`;
+}
+
+/**
+ * @param {string} description
+ * @param {string} reason
+ */
+function buildUnreadMessage(description, reason) {
+  return `Nothing was added: ${description} could not be read whole (${reason}), so what it already holds is not known. Add the songs in the Music app.`;
 }

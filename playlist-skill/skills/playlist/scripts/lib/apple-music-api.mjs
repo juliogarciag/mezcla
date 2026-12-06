@@ -124,9 +124,14 @@ export async function requestAppleMusic(session, path, options = {}) {
     if (!response.ok) {
       const errors = await readAppleErrors(response);
       const errorText = errors === '' ? '' : `: ${errors}`;
+      // Apple has answered a write with an error of its own after doing it.
+      const isWriteInDoubt = hasBody && response.status >= 500;
+      const doubtText = isWriteInDoubt
+        ? '. It may have been done all the same: look in the Music app before trying again.'
+        : '';
       throw new AppleMusicError(
         'unavailable',
-        `Apple Music answered ${response.status} to ${name}${errorText}`,
+        `Apple Music answered ${response.status} to ${name}${errorText}${doubtText}`,
       );
     }
     let text;

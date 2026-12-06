@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 import { tmpdir } from 'node:os';
-import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { getConfigDirectory } from './lib/config.mjs';
-import { isPreviewKey, openRecordDirectory } from './lib/preview-record.mjs';
+import { isPreviewKey, isServerId, openRecordDirectory } from './lib/preview-record.mjs';
 import { runPreviewServer } from './lib/preview-session.mjs';
 import { readInput } from './lib/script.mjs';
 
 /**
- * The preview page's server, as a process of its own. `preview.mjs` starts it and nobody else
- * runs it: it takes `{ key, port, idleSeconds }` on standard input, writes one line of JSON once
- * it listens (or once it has found a server already running), and goes on until no list has come
- * for `idleSeconds`, or until `preview.mjs --stop`. It reads no config and asks Apple nothing.
+ * A preview page's server, as a process of its own, one a playlist. `preview.mjs` starts it and
+ * nobody else runs it: it takes `{ key, id, port, idleSeconds }` on standard input, writes one
+ * line of JSON once it listens, and goes on until no list and no swap has come for `idleSeconds`,
+ * or until `preview.mjs --stop --page <page>`. It reads no config and asks Apple nothing.
  */
 
 const BY_HAND_PROBLEM = 'preview-server.mjs is started by preview.mjs, not by hand.';
@@ -29,11 +28,9 @@ async function runServer() {
     keptOutDirectories: [getConfigDirectory(), fileURLToPath(new URL('../../..', import.meta.url))],
     userId: process.getuid?.() ?? null,
   });
-  const ready = await runPreviewServer({ start, recordDirectory, wait });
-  console.log(JSON.stringify({ port: ready.port, isAlreadyRunning: ready.isAlreadyRunning }));
-  if (ready.server !== null) {
-    await ready.server.stopped;
-  }
+  const ready = await runPreviewServer({ start, recordDirectory });
+  console.log(JSON.stringify({ port: ready.port, hasEarlierRecord: ready.hasEarlierRecord }));
+  await ready.server.stopped;
 }
 
 /**
@@ -49,13 +46,14 @@ function readStart(text) {
   }
   const isStart =
     isPreviewKey(start?.key) &&
+    isServerId(start.id) &&
     Number.isInteger(start.port) &&
     Number.isInteger(start.idleSeconds) &&
     start.idleSeconds > 0;
   if (!isStart) {
     throw new Error(BY_HAND_PROBLEM);
   }
-  return { key: start.key, port: start.port, idleSeconds: start.idleSeconds };
+  return { key: start.key, id: start.id, port: start.port, idleSeconds: start.idleSeconds };
 }
 
 try {

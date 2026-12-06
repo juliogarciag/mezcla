@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +9,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { PortTakenError } from './loopback.mjs';
 import { readPreview } from './preview-list.mjs';
-import { makePreviewKey, readPreviewRecord, writePreviewRecord } from './preview-record.mjs';
+import {
+  makePreviewKey,
+  makeServerId,
+  readPageName,
+  readPreviewRecord,
+  writePreviewRecord,
+} from './preview-record.mjs';
 import { requestPreviewServer } from './preview-server.mjs';
 import {
   IDLE_SECONDS,
@@ -25,15 +31,18 @@ import {
 describe('showPreview', () => {
   afterEach(stopEverything);
 
-  it('starts a server when none runs, records where, sends the list and opens the page', async () => {
+  it('starts a server for a list that names no page, records where, sends the list and opens the page', async () => {
     const session = await makeSession();
 
     const report = await showPreview(PREVIEW, session.options);
 
-    const record = await readPreviewRecord(session.recordDirectory);
-    expect(session.starts).toEqual([{ key: record?.key, port: 0, idleSeconds: IDLE_SECONDS }]);
+    const record = await readRecord(session, report);
+    expect(session.starts).toEqual([
+      { key: record?.key, id: record?.id, port: 0, idleSeconds: IDLE_SECONDS },
+    ]);
     expect(report).toEqual({
       pageUrl: `http://localhost:${record?.port}/`,
+      page: `${record?.port}-${record?.id}`,
       songCount: 2,
       clipCount: 1,
       mentionCount: 2,
@@ -43,7 +52,7 @@ describe('showPreview', () => {
       isOpened: true,
     });
     expect(session.openedPages).toEqual([report.pageUrl]);
-    expect(await readState(session)).toEqual({
+    expect(await readState(session, report)).toEqual({
       name: 'Sunday, slowly',
       songCount: 2,
       clipCount: 1,
@@ -51,16 +60,19 @@ describe('showPreview', () => {
       revision: 1,
       pageCount: 0,
     });
-    // The page was not waited for: there was no server before for one to be left from.
+    // The page was not waited for: there was no server before on that port for one to be left from.
     expect(session.waits).toEqual([]);
   });
 
-  it('sends the next list to the server that runs: none is started, and an open page is not opened again', async () => {
+  it('sends the next list to the server of the page it names: none is started, and an open page is not opened again', async () => {
     const session = await makeSession();
     const first = await showPreview(PREVIEW, session.options);
     const page = await openPage(first.pageUrl);
 
-    const second = await showPreview({ ...PREVIEW, name: 'Revised' }, session.options);
+    const second = await showPreview(
+      { ...PREVIEW, name: 'Revised' },
+      buildPageOptions(session, first),
+    );
 
     expect(session.starts).toHaveLength(1);
     expect(second).toEqual({
@@ -71,8 +83,80 @@ describe('showPreview', () => {
       isOpened: false,
     });
     expect(session.openedPages).toEqual([first.pageUrl]);
-    expect(await readState(session)).toMatchObject({ name: 'Revised', revision: 2, pageCount: 1 });
+    expect(await readState(session, first)).toMatchObject({
+      name: 'Revised',
+      revision: 2,
+      pageCount: 1,
+    });
     await page.stop();
+  });
+
+  it('starts a server of its own for every list that names no page, and never sends one to a server that runs', async () => {
+    const session = await makeSession();
+
+    const first = await showPreview(PREVIEW, session.options);
+    const second = await showPreview({ ...PREVIEW, name: 'Other' }, session.options);
+
+    expect(session.starts).toHaveLength(2);
+    expect(session.servers).toHaveLength(2);
+    expect(second).toMatchObject({ isStarted: true, revision: 1 });
+    expect(second.pageUrl).not.toBe(first.pageUrl);
+    expect(second.page).not.toBe(first.page);
+    // The first one still has its list, and was sent nothing.
+    expect(await readState(session, first)).toMatchObject({ name: 'Sunday, slowly', revision: 1 });
+    expect(await readState(session, second)).toMatchObject({ name: 'Other', revision: 1 });
+  });
+
+  it('keeps two playlists apart: a list, a swap and a reading of one leave the other as it was', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    const second = await showPreview({ ...PREVIEW, name: 'Other' }, session.options);
+
+    const swapStatus = await sendSwap(first.pageUrl, {
+      revision: first.revision,
+      songPosition: 2,
+      mentionPosition: 1,
+    });
+    // The second playlist is revised with no revision named: nothing was swapped on its page.
+    const revised = await showPreview(
+      { ...PREVIEW, name: 'Revised' },
+      buildPageOptions(session, second),
+    );
+    const firstList = await readCurrentPreview(session.recordDirectory, readPage(first));
+    const secondList = await readCurrentPreview(session.recordDirectory, readPage(second));
+
+    expect(swapStatus).toBe(204);
+    expect(revised).toMatchObject({ pageUrl: second.pageUrl, revision: 2, isStarted: false });
+    expect(firstList).toMatchObject({ name: 'Sunday, slowly', revision: 2, trackIds: ['1', '7'] });
+    expect(secondList).toMatchObject({ name: 'Revised', revision: 2, trackIds: ['1'] });
+    expect(session.starts).toHaveLength(2);
+  });
+
+  it('gives each server a key of its own: the key of one proves nothing to the other', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    const second = await showPreview({ ...PREVIEW, name: 'Other' }, session.options);
+    const firstRecord = await readRecord(session, first);
+    const secondRecord = await readRecord(session, second);
+
+    const crossed = await requestPreviewServer({
+      port: secondRecord?.port ?? 0,
+      key: firstRecord?.key ?? '',
+      route: 'GET /state',
+      timeoutMilliseconds: 5000,
+    });
+    const crossedStop = await requestPreviewServer({
+      port: secondRecord?.port ?? 0,
+      key: firstRecord?.key ?? '',
+      route: 'POST /stop',
+      timeoutMilliseconds: 5000,
+    });
+
+    expect(firstRecord?.key).not.toBe(secondRecord?.key);
+    expect(firstRecord?.id).not.toBe(secondRecord?.id);
+    expect(crossed).toBeNull();
+    expect(crossedStop).toBeNull();
+    expect(await readState(session, second)).toMatchObject({ name: 'Other' });
   });
 
   it('says how many mentions the list has, and a revision that goes up with each list', async () => {
@@ -82,13 +166,13 @@ describe('showPreview', () => {
     );
 
     const first = await showPreview(PREVIEW, session.options);
-    const second = await showPreview(shorter, session.options);
-    const third = await showPreview(PREVIEW, session.options);
+    const second = await showPreview(shorter, buildPageOptions(session, first));
+    const third = await showPreview(PREVIEW, buildPageOptions(session, first));
 
     expect(first).toMatchObject({ songCount: 2, mentionCount: 2, revision: 1 });
     expect(second).toMatchObject({ songCount: 1, mentionCount: 1, revision: 2 });
     expect(third).toMatchObject({ songCount: 2, mentionCount: 2, revision: 3 });
-    expect(await readState(session)).toMatchObject({ mentionCount: 2, revision: 3 });
+    expect(await readState(session, first)).toMatchObject({ mentionCount: 2, revision: 3 });
   });
 
   it('shows a list with no mentions, and says it has none', async () => {
@@ -103,7 +187,7 @@ describe('showPreview', () => {
     const session = await makeSession();
     const first = await showPreview(PREVIEW, session.options);
 
-    const second = await showPreview(PREVIEW, session.options);
+    const second = await showPreview(PREVIEW, buildPageOptions(session, first));
 
     expect(second).toMatchObject({ isStarted: false, openPageCount: 0, isOpened: true });
     expect(session.openedPages).toEqual([first.pageUrl, first.pageUrl]);
@@ -122,21 +206,43 @@ describe('showPreview', () => {
     expect(failing.openedPages).toHaveLength(1);
   });
 
-  it('starts a server again when the one on record died, and says so', async () => {
+  it('says in words that a page’s server is gone, sends nothing and starts none', async () => {
     const session = await makeSession();
     const first = await showPreview(PREVIEW, session.options);
-    const firstRecord = await readPreviewRecord(session.recordDirectory);
     await session.servers[0]?.stop();
 
-    const second = await showPreview(PREVIEW, session.options);
+    await expect(showPreview(PREVIEW, buildPageOptions(session, first))).rejects.toThrow(
+      `The preview page ${first.page} is no longer served: its server stopped, and the swaps made on the page went with it. Nothing was sent. To show the list again, send it without --page and without a "revision": a new server is started for it.`,
+    );
 
-    const record = await readPreviewRecord(session.recordDirectory);
-    expect(second).toMatchObject({ isStarted: true, songCount: 2, isOpened: true });
-    expect(session.starts).toHaveLength(2);
-    expect(record?.key).not.toBe(firstRecord?.key);
-    expect(second.pageUrl).toBe(`http://localhost:${record?.port}/`);
-    expect(first.isStarted).toBe(true);
-    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly' });
+    expect(session.starts).toHaveLength(1);
+    expect(session.servers).toHaveLength(1);
+    expect(session.openedPages).toEqual([first.pageUrl]);
+  });
+
+  it('sends nothing to the server that took the port of a page whose own server is gone', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    const port = Number(new URL(first.pageUrl).port);
+    await session.servers[0]?.stop();
+    // Another playlist's server on the same port, as when the ten are few.
+    session.options.port = port;
+    const second = await showPreview({ ...PREVIEW, name: 'Other' }, session.options);
+
+    const sending = showPreview(
+      { ...PREVIEW, name: 'Not yours' },
+      buildPageOptions(session, first),
+    );
+    await expect(sending).rejects.toThrow(`The preview page ${first.page} is no longer served`);
+    const current = await readCurrentPreview(session.recordDirectory, readPage(first));
+    const stop = await stopPreview(session.recordDirectory, readPage(first));
+
+    expect(second.pageUrl).toBe(first.pageUrl);
+    expect(second.page).not.toBe(first.page);
+    expect(current).toEqual({ isRunning: false });
+    expect(stop).toEqual({ isStopped: false });
+    // The server that has the port now was not read, replaced or stopped.
+    expect(await readState(session, second)).toMatchObject({ name: 'Other', revision: 1 });
   });
 
   it('gives a page left open the time to find the new server on the old port, and opens no second one', async () => {
@@ -153,7 +259,14 @@ describe('showPreview', () => {
 
     const second = await showPreview(PREVIEW, session.options);
 
-    expect(second).toEqual({ ...first, isStarted: true, openPageCount: 1, isOpened: false });
+    expect(second).toEqual({
+      ...first,
+      page: second.page,
+      isStarted: true,
+      openPageCount: 1,
+      isOpened: false,
+    });
+    expect(second.page).not.toBe(first.page);
     expect(session.waits).toEqual([500]);
     expect(session.openedPages).toEqual([first.pageUrl]);
   });
@@ -171,18 +284,18 @@ describe('showPreview', () => {
     expect(session.openedPages).toHaveLength(2);
   });
 
-  it('starts its own when the record names a port where something else answers', async () => {
+  it('believes nothing of what else answers on the port a page names, and sends it no list', async () => {
     const other = await startOtherServer(0);
     const session = await makeSession();
-    await writePreviewRecord(session.recordDirectory, { port: other.port, key: makePreviewKey() });
+    const record = { port: other.port, key: makePreviewKey(), id: '3fa9c1d2' };
+    await writePreviewRecord(session.recordDirectory, record);
+    const options = { ...session.options, page: { port: other.port, id: '3fa9c1d2' } };
 
-    const report = await showPreview(PREVIEW, session.options);
+    await expect(showPreview(PREVIEW, options)).rejects.toThrow('is no longer served');
 
-    const record = await readPreviewRecord(session.recordDirectory);
-    expect(report).toMatchObject({ isStarted: true, isOpened: true });
-    expect(record?.port).not.toBe(other.port);
     // What answered there was asked for a state, proved nothing, and was sent no list.
     expect(other.requests).toEqual(['GET /state']);
+    expect(session.starts).toEqual([]);
   });
 
   it('takes the next port when the first is taken by something else', async () => {
@@ -195,30 +308,40 @@ describe('showPreview', () => {
     expect(report.isStarted).toBe(true);
     expect(port).toBeGreaterThan(other.port);
     expect(port).toBeLessThan(other.port + 10);
-    expect(await readPreviewRecord(session.recordDirectory)).toMatchObject({ port });
+    expect(await readRecord(session, report)).toMatchObject({ port });
+    // Nothing was asked of what has the first port: a port that is taken is passed over.
+    expect(other.requests).toEqual([]);
   });
 
-  it('says in words when every port it may take is taken by something else', async () => {
+  it('takes the next port when the first is taken by another playlist’s server, and leaves that one alone', async () => {
+    const port = await findFreePort();
+    const session = await makeSession({ port });
+
+    const first = await showPreview(PREVIEW, session.options);
+    const second = await showPreview({ ...PREVIEW, name: 'Other' }, session.options);
+
+    const secondPort = Number(new URL(second.pageUrl).port);
+    expect(first.pageUrl).toBe(`http://localhost:${port}/`);
+    expect(secondPort).toBeGreaterThan(port);
+    expect(secondPort).toBeLessThan(port + 10);
+    expect(await readState(session, first)).toMatchObject({ name: 'Sunday, slowly', revision: 1 });
+    expect(await readRecord(session, first)).toMatchObject({ port, id: first.page.slice(-8) });
+  });
+
+  it('says in words when every port it may take is taken', async () => {
     const port = await takePorts(10);
     const session = await makeSession({ port });
 
     await expect(showPreview(PREVIEW, session.options)).rejects.toThrow(
-      `Ports ${port} to ${port + 9} are taken on this machine by something else`,
+      `Ports ${port} to ${port + 9} are all taken on this machine, by preview pages of other playlists or by something else: this one has nowhere to be served from.`,
     );
-    expect(await readPreviewRecord(session.recordDirectory)).toBeNull();
+    expect(await readdir(session.recordDirectory)).toEqual([]);
     expect(session.openedPages).toEqual([]);
   });
 
-  it('runs one server when two starts come at once: the second steps aside and uses the first', async () => {
+  it('runs two servers when two starts come at once: each takes a port of its own', async () => {
     const port = await findFreePort();
     const session = await makeSession({ port });
-    // The start that finds the port taken waits for as long as the other takes to write its
-    // record, however loaded the machine is: no count of turns stands in for that.
-    session.handleStartWait = async () => {
-      while ((await readPreviewRecord(session.recordDirectory)) === null) {
-        await waitBriefly();
-      }
-    };
 
     const reports = await Promise.all([
       showPreview(PREVIEW, session.options),
@@ -226,36 +349,42 @@ describe('showPreview', () => {
     ]);
 
     expect(session.starts).toHaveLength(2);
-    expect(session.servers).toHaveLength(1);
-    expect(reports.map((report) => report.pageUrl)).toEqual([
-      `http://localhost:${port}/`,
-      `http://localhost:${port}/`,
-    ]);
-    expect(reports.map((report) => report.isStarted).sort()).toEqual([false, true]);
-    expect(await readPreviewRecord(session.recordDirectory)).toMatchObject({ port });
+    expect(session.servers).toHaveLength(2);
+    expect(reports.map((report) => report.isStarted)).toEqual([true, true]);
+    expect(reports[0]?.pageUrl).not.toBe(reports[1]?.pageUrl);
+    const names = await Promise.all(
+      reports.map(async (report) => (await readState(session, report))?.name),
+    );
+    expect(names).toEqual(['Sunday, slowly', 'Other']);
   });
 
-  it('says what the server says is wrong with a list', async () => {
+  it('says what the server says is wrong with a list, and stops the server it started for it', async () => {
     const session = await makeSession();
     const unreadable = { name: '', songs: [] } as unknown as typeof PREVIEW;
 
     await expect(showPreview(unreadable, session.options)).rejects.toThrow(
       'The preview needs a "name"',
     );
+
+    // A server started for a list it did not take is not left holding a port.
+    expect(session.servers).toHaveLength(1);
+    await session.servers[0]?.stopped;
+    expect(session.openedPages).toEqual([]);
   });
 
-  it('starts no second server for a list the running one refuses in words', async () => {
+  it('starts no second server for a list the page’s server refuses in words', async () => {
     const session = await makeSession();
-    await showPreview(PREVIEW, session.options);
+    const first = await showPreview(PREVIEW, session.options);
     // More than the 8 MiB a list may take.
     const tooLarge = { name: 'x'.repeat(9 * 1024 * 1024), songs: [] } as unknown as typeof PREVIEW;
 
-    await expect(showPreview(tooLarge, session.options)).rejects.toThrow(
+    await expect(showPreview(tooLarge, buildPageOptions(session, first))).rejects.toThrow(
       'The list is too large to show.',
     );
 
     expect(session.starts).toHaveLength(1);
-    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly', revision: 1 });
+    // The server that refused it goes on, with the list it had.
+    expect(await readState(session, first)).toMatchObject({ name: 'Sunday, slowly', revision: 1 });
   });
 
   it('says in the server’s words that a list is refused when songs were swapped on the page and it names no revision, and starts no second server', async () => {
@@ -267,7 +396,9 @@ describe('showPreview', () => {
       mentionPosition: 1,
     });
 
-    await expect(showPreview({ ...PREVIEW, name: 'Revised' }, session.options)).rejects.toThrow(
+    await expect(
+      showPreview({ ...PREVIEW, name: 'Revised' }, buildPageOptions(session, first)),
+    ).rejects.toThrow(
       'Songs were swapped on the page since the last list was sent. Run preview.mjs --state, revise the list it prints, and send it with the "revision" it prints.',
     );
 
@@ -275,8 +406,8 @@ describe('showPreview', () => {
     expect(session.starts).toHaveLength(1);
     expect(session.servers).toHaveLength(1);
     // The swap is still there: the list that would have undone it was not taken.
-    expect(await readState(session)).toMatchObject({ name: 'Sunday, slowly', revision: 2 });
-    expect(await readCurrentPreview(session.recordDirectory)).toMatchObject({
+    expect(await readState(session, first)).toMatchObject({ name: 'Sunday, slowly', revision: 2 });
+    expect(await readCurrentPreview(session.recordDirectory, readPage(first))).toMatchObject({
       trackIds: ['1', '7'],
     });
   });
@@ -289,24 +420,24 @@ describe('showPreview', () => {
       songPosition: 2,
       mentionPosition: 1,
     });
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, readPage(first));
     const currentRevision = current.isRunning ? current.revision : null;
 
     await expect(
-      showPreview({ ...PREVIEW, revision: first.revision }, session.options),
+      showPreview({ ...PREVIEW, revision: first.revision }, buildPageOptions(session, first)),
     ).rejects.toThrow(
       'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state again and revise the list it prints.',
     );
     const revised = await showPreview(
       { ...PREVIEW, name: 'Revised', revision: currentRevision },
-      session.options,
+      buildPageOptions(session, first),
     );
 
     expect(currentRevision).toBe(2);
     expect(revised).toMatchObject({ songCount: 2, mentionCount: 2, revision: 3, isStarted: false });
     expect(session.starts).toHaveLength(1);
     // The list is as it was sent now: the swap went with the list it was made on.
-    expect(await readCurrentPreview(session.recordDirectory)).toEqual({
+    expect(await readCurrentPreview(session.recordDirectory, readPage(first))).toEqual({
       isRunning: true,
       ...CURRENT_LIST,
       name: 'Revised',
@@ -319,7 +450,8 @@ describe('showPreview', () => {
 
     const report = await showPreview(PREVIEW, session.options);
 
-    const record = await readPreviewRecord(session.recordDirectory);
+    const record = await readRecord(session, report);
+    expect(record?.key).toHaveLength(43);
     expect(JSON.stringify(report)).not.toContain(record?.key);
     expect(session.openedPages.join()).not.toContain(record?.key);
   });
@@ -328,57 +460,60 @@ describe('showPreview', () => {
 describe('readCurrentPreview', () => {
   afterEach(stopEverything);
 
-  it('says no server runs when there is no record, and starts none', async () => {
+  it('says no server runs when there is no record of the page, and starts none', async () => {
     const session = await makeSession();
 
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, PAGE);
 
     expect(current).toEqual({ isRunning: false });
     expect(session.starts).toEqual([]);
-    expect(await readPreviewRecord(session.recordDirectory)).toBeNull();
+    expect(await readdir(session.recordDirectory)).toEqual([]);
   });
 
-  it('says no server runs when the one on record is gone, and starts none', async () => {
+  it('says no server runs when the page’s is gone, and starts none', async () => {
     const session = await makeSession();
-    await showPreview(PREVIEW, session.options);
-    const record = await readPreviewRecord(session.recordDirectory);
+    const report = await showPreview(PREVIEW, session.options);
+    const record = await readRecord(session, report);
     await session.servers[0]?.stop();
 
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, readPage(report));
 
     expect(current).toEqual({ isRunning: false });
     expect(session.starts).toHaveLength(1);
     expect(session.servers).toHaveLength(1);
-    expect(await readPreviewRecord(session.recordDirectory)).toEqual(record);
-    expect(await readState(session)).toBeNull();
+    expect(await readRecord(session, report)).toEqual(record);
+    expect(await readState(session, report)).toBeNull();
   });
 
   it('believes nothing of what else answers on the port the record names, and starts none', async () => {
     const other = await startOtherServer(0);
     const session = await makeSession();
-    const record = { port: other.port, key: makePreviewKey() };
+    const record = { port: other.port, key: makePreviewKey(), id: PAGE.id };
     await writePreviewRecord(session.recordDirectory, record);
 
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, {
+      port: other.port,
+      id: PAGE.id,
+    });
 
     expect(current).toEqual({ isRunning: false });
     // It was asked once, proved nothing, and nothing came to listen in its place.
     expect(other.requests).toEqual(['GET /list']);
     expect(session.starts).toEqual([]);
-    expect(await readPreviewRecord(session.recordDirectory)).toEqual(record);
+    expect(await readPreviewRecord(session.recordDirectory, other.port)).toEqual(record);
   });
 
   it('gives the list as it was sent, with the revision a later list names', async () => {
     const session = await makeSession();
     const report = await showPreview(PREVIEW, session.options);
 
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, readPage(report));
 
     expect(current).toEqual({ isRunning: true, ...CURRENT_LIST });
     expect(report.revision).toBe(CURRENT_LIST.revision);
     // Reading it changed nothing and started nothing.
     expect(session.starts).toHaveLength(1);
-    expect(await readState(session)).toMatchObject({ revision: 1 });
+    expect(await readState(session, report)).toMatchObject({ revision: 1 });
   });
 
   it('gives the list with a swap made on the page: what came in, what it replaced, and the mention that was in the playlist', async () => {
@@ -390,7 +525,7 @@ describe('readCurrentPreview', () => {
       songPosition: 2,
       mentionPosition: 1,
     });
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, readPage(report));
 
     expect(swapStatus).toBe(204);
     expect(current).toEqual({
@@ -424,7 +559,7 @@ describe('readCurrentPreview', () => {
     // A swap of a list the page no longer shows is not made.
     const staleStatus = await sendSwap(report.pageUrl, { ...swap, revision: 1 });
     const secondStatus = await sendSwap(report.pageUrl, { ...swap, revision: 2 });
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, readPage(report));
 
     expect([firstStatus, staleStatus, secondStatus]).toEqual([204, 409, 204]);
     expect(current).toEqual({ isRunning: true, ...CURRENT_LIST, revision: 3 });
@@ -432,11 +567,11 @@ describe('readCurrentPreview', () => {
 
   it('holds no key', async () => {
     const session = await makeSession();
-    await showPreview(PREVIEW, session.options);
+    const report = await showPreview(PREVIEW, session.options);
 
-    const current = await readCurrentPreview(session.recordDirectory);
+    const current = await readCurrentPreview(session.recordDirectory, readPage(report));
 
-    const record = await readPreviewRecord(session.recordDirectory);
+    const record = await readRecord(session, report);
     expect(record?.key).toHaveLength(43);
     expect(JSON.stringify(current)).not.toContain(record?.key);
   });
@@ -445,51 +580,50 @@ describe('readCurrentPreview', () => {
 describe('runPreviewServer', () => {
   afterEach(stopEverything);
 
-  it('steps aside only for a server the record vouches for, asking the record a few times', async () => {
+  it('passes over a port that is taken without asking who has it, and records the one it got', async () => {
     const other = await startOtherServer(0);
     const session = await makeSession({ port: other.port });
-    // A record that names the port, with a key what listens there does not take.
-    await writePreviewRecord(session.recordDirectory, { port: other.port, key: makePreviewKey() });
-
-    const ready = await session.options.startServerProcess({
+    // A record that names the taken port: it vouches for nothing, and is left as it is.
+    const otherRecord = { port: other.port, key: makePreviewKey(), id: PAGE.id };
+    await writePreviewRecord(session.recordDirectory, otherRecord);
+    const start = {
       key: makePreviewKey(),
+      id: makeServerId(),
       port: other.port,
       idleSeconds: IDLE_SECONDS,
-    });
+    };
 
-    expect(ready.isAlreadyRunning).toBe(false);
+    const ready = await session.options.startServerProcess(start);
+
+    expect(ready.hasEarlierRecord).toBe(false);
     expect(ready.port).toBeGreaterThan(other.port);
-    // Asked each time, in case its record was about to be written: it never proved the key.
-    expect(other.requests).toEqual(Array.from({ length: 10 }, () => 'GET /state'));
+    expect(other.requests).toEqual([]);
+    expect(await readPreviewRecord(session.recordDirectory, other.port)).toEqual(otherRecord);
+    expect(await readPreviewRecord(session.recordDirectory, ready.port)).toEqual({
+      port: ready.port,
+      key: start.key,
+      id: start.id,
+    });
   });
 
-  it('steps aside for a start that holds the port and has not written its record yet', async () => {
+  it('says when a server that is gone was on record for the port it got, and writes its own over it', async () => {
     const session = await makeSession();
-    const key = makePreviewKey();
-    const first = await runPreviewServer({
-      start: { key, port: 0, idleSeconds: IDLE_SECONDS },
-      recordDirectory: session.recordDirectory,
-      wait: waitBriefly,
+    const port = await findFreePort();
+    await writePreviewRecord(session.recordDirectory, {
+      port,
+      key: makePreviewKey(),
+      id: PAGE.id,
     });
-    session.servers.push(...(first.server === null ? [] : [first.server]));
-    // The record still an older server's, on the same port, as when the first start has the
-    // port and has yet to write its own.
-    await writePreviewRecord(session.recordDirectory, { port: first.port, key: makePreviewKey() });
-    let waitCount = 0;
+    const start = { key: makePreviewKey(), id: makeServerId(), port, idleSeconds: IDLE_SECONDS };
 
-    const second = await runPreviewServer({
-      start: { key: makePreviewKey(), port: first.port, idleSeconds: IDLE_SECONDS },
-      recordDirectory: session.recordDirectory,
-      wait: async () => {
-        waitCount += 1;
-        if (waitCount === 3) {
-          await writePreviewRecord(session.recordDirectory, { port: first.port, key });
-        }
-      },
+    const ready = await session.options.startServerProcess(start);
+
+    expect(ready).toEqual({ port, hasEarlierRecord: true });
+    expect(await readPreviewRecord(session.recordDirectory, port)).toEqual({
+      port,
+      key: start.key,
+      id: start.id,
     });
-
-    expect(second).toEqual({ port: first.port, isAlreadyRunning: true, server: null });
-    expect(waitCount).toBe(3);
   });
 
   it('never takes the sign-in’s port, whichever port it was told to ask for first', async () => {
@@ -497,17 +631,41 @@ describe('runPreviewServer', () => {
     const session = await makeSession();
     await expect(
       runPreviewServer({
-        start: { key: makePreviewKey(), port: 8785, idleSeconds: IDLE_SECONDS },
+        start: { key: makePreviewKey(), id: makeServerId(), port: 8785, idleSeconds: IDLE_SECONDS },
         recordDirectory: session.recordDirectory,
-        wait: async () => {},
         startServer: async (options) => {
           tried.push(options.port);
           throw new PortTakenError(options.port);
         },
       }),
-    ).rejects.toThrow('Ports 8785 to 8794 are taken');
+    ).rejects.toThrow('Ports 8785 to 8794 are all taken');
 
     expect(tried).toEqual([8785, 8786, 8787, 8788, 8789, 8790, 8792, 8793, 8794]);
+  });
+
+  it('asks for ten ports from 8792 and no more: the eleventh playlist is told so in words', async () => {
+    const tried: number[] = [];
+    const session = await makeSession();
+    await expect(
+      runPreviewServer({
+        start: {
+          key: makePreviewKey(),
+          id: makeServerId(),
+          port: PREVIEW_PORT,
+          idleSeconds: IDLE_SECONDS,
+        },
+        recordDirectory: session.recordDirectory,
+        startServer: async (options) => {
+          tried.push(options.port);
+          throw new PortTakenError(options.port);
+        },
+      }),
+    ).rejects.toThrow(
+      "Ports 8792 to 8801 are all taken on this machine, by preview pages of other playlists or by something else: this one has nowhere to be served from. A preview page's server stops by itself 30 minutes after its last list or swap, and preview.mjs --stop --page <page> stops the one of a playlist that is done with. Pass --port 0 for any free port.",
+    );
+
+    expect(tried).toEqual([8792, 8793, 8794, 8795, 8796, 8797, 8798, 8799, 8800, 8801]);
+    expect(await readdir(session.recordDirectory)).toEqual([]);
   });
 
   it('stops the server it started when where it is cannot be recorded', async () => {
@@ -517,9 +675,8 @@ describe('runPreviewServer', () => {
 
     await expect(
       runPreviewServer({
-        start: { key: makePreviewKey(), port, idleSeconds: IDLE_SECONDS },
+        start: { key: makePreviewKey(), id: makeServerId(), port, idleSeconds: IDLE_SECONDS },
         recordDirectory: session.recordDirectory,
-        wait: async () => {},
       }),
     ).rejects.toThrow('ENOENT');
     // The port is free again.
@@ -534,15 +691,15 @@ describe('runPreviewServer', () => {
 });
 
 describe('startServerProcess', () => {
-  const start = { key: makePreviewKey(), port: 0, idleSeconds: IDLE_SECONDS };
+  const start = { key: makePreviewKey(), id: makeServerId(), port: 0, idleSeconds: IDLE_SECONDS };
 
   it('starts the server’s script with the key on its standard input, never on its command line', async () => {
     const process = makeProcess();
 
     const starting = startServerProcess(start, process.options);
-    process.child.stdout.write('{"port":8792,"isAlreadyRunning":false}\n');
+    process.child.stdout.write('{"port":8792,"hasEarlierRecord":false}\n');
 
-    expect(await starting).toEqual({ port: 8792, isAlreadyRunning: false });
+    expect(await starting).toEqual({ port: 8792, hasEarlierRecord: false });
     expect(process.calls).toHaveLength(1);
     expect(process.calls[0]?.args).toEqual([
       expect.stringMatching(/playlist\/scripts\/preview-server\.mjs$/),
@@ -563,17 +720,21 @@ describe('startServerProcess', () => {
     const withProblem = makeProcess();
     const silent = makeProcess();
     const unreadable = makeProcess();
+    const halfSaid = makeProcess();
 
     const first = startServerProcess(start, withProblem.options);
     withProblem.child.stdout.write('{"problem":"Ports 8792 to 8801 are taken."}\n');
     const second = startServerProcess(start, silent.options);
     silent.child.stdout.end();
     const third = startServerProcess(start, unreadable.options);
-    unreadable.child.stdout.write('{"port":"8792"}\n');
+    unreadable.child.stdout.write('{"port":"8792","hasEarlierRecord":false}\n');
+    const fourth = startServerProcess(start, halfSaid.options);
+    halfSaid.child.stdout.write('{"port":8792}\n');
 
     await expect(first).rejects.toThrow('Ports 8792 to 8801 are taken.');
     await expect(second).rejects.toThrow('The preview server stopped before it was ready.');
     await expect(third).rejects.toThrow('The preview server stopped before it was ready.');
+    await expect(fourth).rejects.toThrow('The preview server stopped before it was ready.');
   });
 
   it('says so when the process cannot be started', async () => {
@@ -600,19 +761,32 @@ describe('startServerProcess', () => {
 describe('stopPreview', () => {
   afterEach(stopEverything);
 
-  it('stops the server that runs, and says there was none when there was not', async () => {
+  it('stops the server of the page it names, and says there was none when there was not', async () => {
     const session = await makeSession();
 
-    const none = await stopPreview(session.recordDirectory);
-    await showPreview(PREVIEW, session.options);
-    const running = await stopPreview(session.recordDirectory);
+    const none = await stopPreview(session.recordDirectory, PAGE);
+    const report = await showPreview(PREVIEW, session.options);
+    const running = await stopPreview(session.recordDirectory, readPage(report));
     await session.servers[0]?.stopped;
-    const dead = await stopPreview(session.recordDirectory);
+    const dead = await stopPreview(session.recordDirectory, readPage(report));
 
     expect(none).toEqual({ isStopped: false });
     expect(running).toEqual({ isStopped: true });
     expect(dead).toEqual({ isStopped: false });
-    expect(await readState(session)).toBeNull();
+    expect(await readState(session, report)).toBeNull();
+  });
+
+  it('stops one playlist’s server and leaves the other’s running, with its list', async () => {
+    const session = await makeSession();
+    const first = await showPreview(PREVIEW, session.options);
+    const second = await showPreview({ ...PREVIEW, name: 'Other' }, session.options);
+
+    const stop = await stopPreview(session.recordDirectory, readPage(first));
+    await session.servers[0]?.stopped;
+
+    expect(stop).toEqual({ isStopped: true });
+    expect(await readState(session, first)).toBeNull();
+    expect(await readState(session, second)).toMatchObject({ name: 'Other', revision: 1 });
   });
 });
 
@@ -673,8 +847,6 @@ interface Session {
   // Every wait the script asked for. Time does not pass: `handleWait` is what happens meanwhile.
   waits: number[];
   handleWait: () => Promise<void>;
-  // What happens while a start that found its port taken waits for the other start's record.
-  handleStartWait: () => Promise<void>;
   pages: { stop: () => Promise<void> }[];
 }
 
@@ -706,6 +878,8 @@ const PREVIEW = readPreview(
 const PREVIEW_WITHOUT_MENTIONS = readPreview(
   JSON.stringify({ name: 'Sunday, slowly', songs: SONGS }),
 );
+// A page nothing serves: a port and an id as a run would have printed them.
+const PAGE = { port: 8792, id: '3fa9c1d2' };
 // What `readCurrentPreview` gives of `PREVIEW` as it was sent first, with nothing swapped.
 const CURRENT_LIST = {
   revision: 1,
@@ -777,25 +951,18 @@ async function makeSession(
     openedPages: [],
     waits: [],
     handleWait: async () => {},
-    handleStartWait: waitBriefly,
     pages: [],
     options: {
       recordDirectory,
+      page: null,
       port: settings.port ?? 0,
       idleSeconds: IDLE_SECONDS,
       shouldOpen: settings.shouldOpen ?? true,
       startServerProcess: async (start) => {
         session.starts.push(start);
-        // A wait of its own: a start that looks for another's record is not the script waiting.
-        const ready = await runPreviewServer({
-          start,
-          recordDirectory,
-          wait: () => session.handleStartWait(),
-        });
-        if (ready.server !== null) {
-          session.servers.push(ready.server);
-        }
-        return { port: ready.port, isAlreadyRunning: ready.isAlreadyRunning };
+        const ready = await runPreviewServer({ start, recordDirectory });
+        session.servers.push(ready.server);
+        return { port: ready.port, hasEarlierRecord: ready.hasEarlierRecord };
       },
       openPage: async (pageUrl) => {
         session.openedPages.push(pageUrl);
@@ -808,11 +975,6 @@ async function makeSession(
   return session;
 }
 
-// One turn of the event loop, for whatever else runs in this process to go on.
-function waitBriefly(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
-}
-
 async function stopEverything(): Promise<void> {
   for (const session of sessions.splice(0)) {
     await Promise.all(session.pages.map((page) => page.stop()));
@@ -821,13 +983,35 @@ async function stopEverything(): Promise<void> {
   await Promise.all(otherServers.splice(0).map(stopOtherServer));
 }
 
-async function readState(session: Session) {
-  const record = await readPreviewRecord(session.recordDirectory);
-  if (record === null) {
+// The page a report names, as `preview.mjs` reads it back from its command line.
+function readPage(report: { page: string }): { port: number; id: string } {
+  const page = readPageName(report.page);
+  if (page === null) {
+    throw new Error(`${report.page} names no page.`);
+  }
+  return page;
+}
+
+// What a later list of the same playlist is shown with: the session's options, and its page.
+function buildPageOptions(session: Session, report: { page: string }): ShowOptions {
+  return { ...session.options, page: readPage(report) };
+}
+
+// The record of the server a report is of, whatever server has its port now.
+function readRecord(session: Session, report: { pageUrl: string }) {
+  return readPreviewRecord(session.recordDirectory, Number(new URL(report.pageUrl).port));
+}
+
+// What the server a report is of says of itself, or null when it is gone.
+async function readState(session: Session, report: { pageUrl: string; page: string }) {
+  const record = await readRecord(session, report);
+  const isReportServer = record !== null && record.id === readPage(report).id;
+  if (!isReportServer) {
     return null;
   }
   const answer = await requestPreviewServer({
-    ...record,
+    port: record.port,
+    key: record.key,
     route: 'GET /state',
     timeoutMilliseconds: 5000,
   });

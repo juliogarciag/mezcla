@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { CONNECT_PORT } from './connect-server.mjs';
 import { PortTakenError } from './loopback.mjs';
 import { makePreviewKey, readPreviewRecord, writePreviewRecord } from './preview-record.mjs';
-import { requestPreviewServer, startPreviewServer } from './preview-server.mjs';
+import { requestCurrentList, requestPreviewServer, startPreviewServer } from './preview-server.mjs';
 
 /**
  * How `preview.mjs` and the preview server find each other. The server is a process of its own
@@ -23,7 +23,7 @@ import { requestPreviewServer, startPreviewServer } from './preview-server.mjs';
 
 /** The first port a preview server asks for, one above the sign-in's. */
 export const PREVIEW_PORT = 8792;
-/** How long after the last list a server stops by itself. */
+/** How long after the last list or swap a server stops by itself. */
 export const IDLE_SECONDS = 30 * 60;
 const PORT_COUNT = 10;
 const PORT_MAX = 65535;
@@ -45,6 +45,7 @@ const SERVER_SCRIPT_PATH = fileURLToPath(new URL('../preview-server.mjs', import
 
 /**
  * @typedef {import('./preview-record.mjs').PreviewRecord} PreviewRecord
+ * @typedef {import('./preview-list.mjs').CurrentList} CurrentList
  * @typedef {(milliseconds: number) => Promise<void>} Waiter
  *
  * @typedef {object} ServerStart What a server process is started with.
@@ -62,6 +63,8 @@ const SERVER_SCRIPT_PATH = fileURLToPath(new URL('../preview-server.mjs', import
  * @property {string} pageUrl
  * @property {number} songCount
  * @property {number} clipCount
+ * @property {number} mentionCount
+ * @property {number} revision What a later list names to say it was made from this one.
  * @property {boolean} isStarted Whether this run had to start the server.
  * @property {number} openPageCount How many pages were open and got the list.
  * @property {boolean} isOpened Whether this run opened the page in a browser.
@@ -114,10 +117,34 @@ export async function showPreview(preview, options) {
     // As the server counts them: it is what the page shows.
     songCount: answer.state.songCount,
     clipCount: answer.state.clipCount,
+    mentionCount: answer.state.mentionCount,
+    revision: answer.state.revision,
     isStarted,
     openPageCount,
     isOpened,
   };
+}
+
+/**
+ * The list as the page shows it, with the swaps made there, or that no server runs: its list
+ * and its swaps went with it. Starts nothing.
+ * @param {string} recordDirectory
+ * @returns {Promise<{ isRunning: false } | ({ isRunning: true } & CurrentList)>}
+ */
+export async function readCurrentPreview(recordDirectory) {
+  const record = await readPreviewRecord(recordDirectory);
+  if (record === null) {
+    return { isRunning: false };
+  }
+  const list = await requestCurrentList({
+    port: record.port,
+    key: record.key,
+    timeoutMilliseconds: REQUEST_TIMEOUT_MILLISECONDS,
+  });
+  if (list === null) {
+    return { isRunning: false };
+  }
+  return { isRunning: true, ...list };
 }
 
 /**

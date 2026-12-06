@@ -1,4 +1,4 @@
-# 9. Songs are added to the end of a playlist that is in the mezcla folder
+# 10. Songs are added to the end of a playlist that is in the mezcla folder
 
 Status: accepted (2026-12-05, ticket #30)
 
@@ -26,7 +26,7 @@ What Apple's API offers was read in its documentation on 2026-12-05 (`developer.
 - **What cannot be read whole is not added to.** An add decided on a part of a list could miss the playlist, or add a song it holds. So nothing is written when a folder or a playlist is longer than 30 answers of 100, when Apple names a next page that is not a page of the same list, when a later page is missing or is no list, or when a page holds nothing while more is said to come. The script asks for 100 at a time whatever Apple's `next` says, and when an answer names no next page but counts more than were read, it asks for the rest by its place: developers have reported a playlist's songs coming with a count and no `next`. A read Apple answers with a success and nothing in it is a failure, for every script: `requestAppleMusic` gives null to a read for a 404 only. A 404 to the first page of a playlist's songs is read as a playlist with none, which is how Apple answers for one; the playlist has by then been seen in the folder, so it is not a playlist that does not exist.
 - **What Apple gives is checked before it is used or shown.** An id of a folder or of a playlist goes into a path only when it is shaped like one. A playlist's name is printed cut to 100 characters, quoted, and without control characters or the marks that turn text around.
 - **Added at the end, and said so.** The script prints `"position": "end"`, and `SKILL.md` has Claude say before the yes that the songs go at the end, and, when the user asked for a place, that a song is dragged into place in the Music app. No script removes, moves or renames anything.
-- **The preview page shows nothing of an add by itself.** It shows the list Claude last sent it. After an add to a playlist this conversation built, Claude sends the whole list again with the new songs at its end, as after any revision, and for a playlist of an earlier session it sends nothing, having no list; `preview.mjs` and the page do not change, and the page still holds no token and asks Apple nothing (ADR 7).
+- **The preview page has no part in an add.** Its server is stopped at the save, and since ADR 9 a list on the page can be changed there by a swap: a list sent to it after the save could become something the saved playlist is not. `SKILL.md` has Claude send it nothing for an add, and give the song's page in Apple Music to a user who asks to hear a new song first. `preview.mjs` and the page do not change.
 
 ## Consequences
 

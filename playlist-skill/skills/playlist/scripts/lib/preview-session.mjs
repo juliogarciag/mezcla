@@ -5,6 +5,7 @@ import { CONNECT_PORT } from './connect-server.mjs';
 import { PortTakenError } from './loopback.mjs';
 import {
   findPageRecord,
+  isPreviewPort,
   buildPageName,
   makePreviewKey,
   makeServerId,
@@ -464,7 +465,7 @@ function finishServerStart(output, outcome) {
   const isReady =
     typeof ready === 'object' &&
     ready !== null &&
-    Number.isInteger(ready.port) &&
+    isPreviewPort(ready.port) &&
     typeof ready.hasEarlierRecord === 'boolean';
   if (isReady) {
     outcome.resolve({ port: ready.port, hasEarlierRecord: ready.hasEarlierRecord });

@@ -67,7 +67,7 @@ describe('showPreview', () => {
   it('sends the next list to the server of the page it names: none is started, and an open page is not opened again', async () => {
     const session = await makeSession();
     const first = await showPreview(PREVIEW, session.options);
-    const page = await openPage(first.pageUrl);
+    session.pages.push(await openPage(first.pageUrl));
 
     const second = await showPreview(
       { ...PREVIEW, name: 'Revised' },
@@ -88,7 +88,6 @@ describe('showPreview', () => {
       revision: 2,
       pageCount: 1,
     });
-    await page.stop();
   });
 
   it('starts a server of its own for every list that names no page, and never sends one to a server that runs', async () => {
@@ -132,7 +131,7 @@ describe('showPreview', () => {
     expect(session.starts).toHaveLength(2);
   });
 
-  it('gives each server a key of its own: the key of one proves nothing to the other', async () => {
+  it('gives each server a key and a ticket of its own: those of one prove nothing to the other', async () => {
     const session = await makeSession();
     const first = await showPreview(PREVIEW, session.options);
     const second = await showPreview({ ...PREVIEW, name: 'Other' }, session.options);
@@ -152,11 +151,19 @@ describe('showPreview', () => {
       timeoutMilliseconds: 5000,
     });
 
+    // A swap for the second server with the ticket the first one gives its page.
+    const crossedSwapStatus = await sendSwap(
+      second.pageUrl,
+      { revision: second.revision, songPosition: 2, mentionPosition: 1 },
+      first.pageUrl,
+    );
+
     expect(firstRecord?.key).not.toBe(secondRecord?.key);
     expect(firstRecord?.id).not.toBe(secondRecord?.id);
     expect(crossed).toBeNull();
     expect(crossedStop).toBeNull();
-    expect(await readState(session, second)).toMatchObject({ name: 'Other' });
+    expect(crossedSwapStatus).toBe(403);
+    expect(await readState(session, second)).toMatchObject({ name: 'Other', revision: 1 });
   });
 
   it('says how many mentions the list has, and a revision that goes up with each list', async () => {
@@ -399,7 +406,7 @@ describe('showPreview', () => {
     await expect(
       showPreview({ ...PREVIEW, name: 'Revised' }, buildPageOptions(session, first)),
     ).rejects.toThrow(
-      'Songs were swapped on the page since the last list was sent. Run preview.mjs --state, revise the list it prints, and send it with the "revision" it prints.',
+      'Songs were swapped on the page since the last list was sent. Run preview.mjs --state --page <page>, revise the list it prints, and send it with the "revision" it prints.',
     );
 
     expect(swapStatus).toBe(204);
@@ -426,7 +433,7 @@ describe('showPreview', () => {
     await expect(
       showPreview({ ...PREVIEW, revision: first.revision }, buildPageOptions(session, first)),
     ).rejects.toThrow(
-      'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state again and revise the list it prints.',
+      'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state --page <page> again and revise the list it prints.',
     );
     const revised = await showPreview(
       { ...PREVIEW, name: 'Revised', revision: currentRevision },
@@ -684,6 +691,30 @@ describe('runPreviewServer', () => {
     expect(other.port).toBe(port);
   });
 
+  it('has the server stop by itself after the wait it was started with, and its port is free again', async () => {
+    const session = await makeSession();
+    const port = await findFreePort();
+    const timers: { milliseconds: number; finish: () => void }[] = [];
+
+    const ready = await runPreviewServer({
+      start: { key: makePreviewKey(), id: makeServerId(), port, idleSeconds: 7 },
+      recordDirectory: session.recordDirectory,
+      startTimer: (callback, milliseconds) => {
+        timers.push({ milliseconds, finish: callback });
+        return () => {};
+      },
+    });
+    session.servers.push(ready.server);
+    const idleTimers = timers.filter((timer) => timer.milliseconds === 7000);
+    // The seven seconds pass with no list and no swap.
+    idleTimers.at(-1)?.finish();
+    await ready.server.stopped;
+
+    expect(idleTimers.length).toBeGreaterThan(0);
+    const other = await startOtherServer(port);
+    expect(other.port).toBe(port);
+  });
+
   it('asks for port 8792 first and stops after 30 minutes, unless told otherwise', () => {
     expect(PREVIEW_PORT).toBe(8792);
     expect(IDLE_SECONDS).toBe(1800);
@@ -730,11 +761,16 @@ describe('startServerProcess', () => {
     unreadable.child.stdout.write('{"port":"8792","hasEarlierRecord":false}\n');
     const fourth = startServerProcess(start, halfSaid.options);
     halfSaid.child.stdout.write('{"port":8792}\n');
+    // A port no preview server may have: what said so is not believed.
+    const privileged = makeProcess();
+    const fifth = startServerProcess(start, privileged.options);
+    privileged.child.stdout.write('{"port":80,"hasEarlierRecord":false}\n');
 
     await expect(first).rejects.toThrow('Ports 8792 to 8801 are taken.');
     await expect(second).rejects.toThrow('The preview server stopped before it was ready.');
     await expect(third).rejects.toThrow('The preview server stopped before it was ready.');
     await expect(fourth).rejects.toThrow('The preview server stopped before it was ready.');
+    await expect(fifth).rejects.toThrow('The preview server stopped before it was ready.');
   });
 
   it('says so when the process cannot be started', async () => {
@@ -1040,9 +1076,11 @@ async function openPage(pageUrl: string): Promise<{ stop: () => Promise<void> }>
 async function sendSwap(
   pageUrl: string,
   swap: { revision: number; songPosition: number; mentionPosition: number },
+  // The page whose stream the ticket is read from: another server's, to try its ticket here.
+  ticketPageUrl: string = pageUrl,
 ): Promise<number> {
   const controller = new AbortController();
-  const stream = await fetch(new URL('/events', pageUrl), { signal: controller.signal });
+  const stream = await fetch(new URL('/events', ticketPageUrl), { signal: controller.signal });
   const reader = stream.body?.pipeThrough(new TextDecoderStream()).getReader();
   let text = '';
   let ticket: string | null = null;

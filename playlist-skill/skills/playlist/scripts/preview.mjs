@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { getConfigDirectory, readPreviewBrowser } from './lib/config.mjs';
 import { readPreview } from './lib/preview-list.mjs';
-import { openRecordDirectory, readPageName } from './lib/preview-record.mjs';
+import { isPreviewPort, openRecordDirectory, readPageName } from './lib/preview-record.mjs';
 import { CONNECT_PORT } from './lib/connect-server.mjs';
 import {
   IDLE_SECONDS,
@@ -60,23 +60,21 @@ runScript(async () => {
     keptOutDirectories: [getConfigDirectory(), fileURLToPath(new URL('../../..', import.meta.url))],
     userId: process.getuid?.() ?? null,
   });
-  const page = options.page;
-  const shouldStop = options.shouldStop && page !== null;
-  if (shouldStop) {
-    console.log(JSON.stringify(await stopPreview(recordDirectory, page), null, 2));
+  if (options.shouldStop) {
+    const stop = await stopPreview(recordDirectory, getNamedPage(options));
+    console.log(JSON.stringify(stop, null, 2));
     return;
   }
-  const shouldReadState = options.shouldReadState && page !== null;
-  if (shouldReadState) {
+  if (options.shouldReadState) {
     // One line: a long list is read whole, not cut where a screen ends.
-    console.log(JSON.stringify(await readCurrentPreview(recordDirectory, page)));
+    console.log(JSON.stringify(await readCurrentPreview(recordDirectory, getNamedPage(options))));
     return;
   }
   const preview = readPreview(await readInput());
   const browser = await readPreviewBrowser(getConfigDirectory());
   const report = await showPreview(preview, {
     recordDirectory,
-    page,
+    page: options.page,
     port: options.port,
     idleSeconds: options.idleSeconds,
     shouldOpen: options.shouldOpen,
@@ -126,6 +124,10 @@ function readOptions(args) {
     } else if (option === '--state') {
       options.shouldReadState = true;
     } else if (option === '--page') {
+      // Once: of two pages named, neither is the one that was meant.
+      if (options.page !== null) {
+        throw new Error(USAGE);
+      }
       position += 1;
       options.page = readPage(args[position]);
     } else if (option === '--port') {
@@ -161,6 +163,18 @@ function readOptions(args) {
 }
 
 /**
+ * The page a stop or a reading is for. Neither is ever done without one: a run that got here
+ * with none fails, and never goes on to send a list or start a server.
+ * @param {PreviewOptions} options
+ */
+function getNamedPage(options) {
+  if (options.page === null) {
+    throw new Error(USAGE);
+  }
+  return options.page;
+}
+
+/**
  * The server a session names, read from the one argument that names it. It is a port and an id
  * and no path: the record it leads to is found by the number alone.
  * @param {string | undefined} text
@@ -180,7 +194,7 @@ function readPage(text) {
  */
 function readPort(text) {
   const port = readNumber(text, { min: 0, max: 65535 });
-  const isAllowed = port === 0 || (port >= 1024 && port !== CONNECT_PORT);
+  const isAllowed = port === 0 || (isPreviewPort(port) && port !== CONNECT_PORT);
   if (!isAllowed) {
     throw new Error(USAGE);
   }

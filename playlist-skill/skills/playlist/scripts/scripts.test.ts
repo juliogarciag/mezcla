@@ -302,6 +302,9 @@ describe('preview.mjs', () => {
       // A port and a wait are a new server's: a page that is named has both.
       [['--page', '8792-3fa9c1d2', '--port', '0'], USAGE],
       [['--idle-seconds', '5', '--page', '8792-3fa9c1d2'], USAGE],
+      // Named once: of two pages, neither is the one that was meant.
+      [['--page', '8792-3fa9c1d2', '--page', '8793-3fa9c1d2'], USAGE],
+      [['--state', '--page', '8792-3fa9c1d2', '--page', '8792-3fa9c1d2'], USAGE],
     ];
 
     for (const [args, stderr] of refused) {
@@ -489,13 +492,13 @@ describe('preview.mjs', () => {
       exitCode: 1,
       stdout: '',
       stderr:
-        'Songs were swapped on the page since the last list was sent. Run preview.mjs --state, revise the list it prints, and send it with the "revision" it prints.\n',
+        'Songs were swapped on the page since the last list was sent. Run preview.mjs --state --page <page>, revise the list it prints, and send it with the "revision" it prints.\n',
     });
     expect(stale).toEqual({
       exitCode: 1,
       stdout: '',
       stderr:
-        'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state again and revise the list it prints.\n',
+        'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state --page <page> again and revise the list it prints.\n',
     });
     expect(revised.stderr).toBe('');
     expect(JSON.parse(revised.stdout)).toEqual({

@@ -89,7 +89,7 @@ export async function openRecordDirectory(options) {
  * @returns {Promise<PreviewRecord | null>}
  */
 export async function readPreviewRecord(recordDirectory, port) {
-  if (!isPort(port)) {
+  if (!isPreviewPort(port)) {
     return null;
   }
   let record;
@@ -127,7 +127,7 @@ export async function findPageRecord(recordDirectory, page) {
  * @param {PreviewRecord} record
  */
 export async function writePreviewRecord(recordDirectory, record) {
-  if (!isPort(record.port)) {
+  if (!isPreviewPort(record.port)) {
     throw new Error('A preview server is recorded by the port it listens on.');
   }
   const recordPath = join(recordDirectory, buildRecordFileName(record.port));
@@ -195,15 +195,15 @@ export function readPageName(text) {
     return null;
   }
   const port = Number(parts[1]);
-  return isPort(port) ? { port, id: parts[2] ?? '' } : null;
+  return isPreviewPort(port) ? { port, id: parts[2] ?? '' } : null;
 }
 
 /**
- * A port a server can be recorded on: one any program may take.
+ * A port a preview server can listen and be recorded on: one any program may take.
  * @param {unknown} value
  * @returns {value is number}
  */
-function isPort(value) {
+export function isPreviewPort(value) {
   const isNumber = typeof value === 'number' && Number.isInteger(value);
   return isNumber && value >= PORT_MIN && value <= PORT_MAX;
 }

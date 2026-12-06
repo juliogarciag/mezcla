@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 import { getConfigDirectory } from './lib/config.mjs';
-import { isPreviewKey, isServerId, openRecordDirectory } from './lib/preview-record.mjs';
+import {
+  isPreviewKey,
+  isPreviewPort,
+  isServerId,
+  openRecordDirectory,
+} from './lib/preview-record.mjs';
 import { runPreviewServer } from './lib/preview-session.mjs';
 import { readInput } from './lib/script.mjs';
 
@@ -44,10 +49,12 @@ function readStart(text) {
   } catch {
     start = null;
   }
+  // The ports preview.mjs may ask for: any free one, or one a program may take.
+  const isPortAllowed = start?.port === 0 || isPreviewPort(start?.port);
   const isStart =
     isPreviewKey(start?.key) &&
     isServerId(start.id) &&
-    Number.isInteger(start.port) &&
+    isPortAllowed &&
     Number.isInteger(start.idleSeconds) &&
     start.idleSeconds > 0;
   if (!isStart) {

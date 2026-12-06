@@ -1,0 +1,131 @@
+# Session A sends its first list, then session B its own
+
+$ preview.mjs --no-open --port 0 --idle-seconds 120  < list
+  exit 0
+  stdout: {
+            "pageUrl": "http://localhost:62680/",
+            "page": "62680-c8174ec3",
+            "songCount": 2,
+            "clipCount": 0,
+            "mentionCount": 2,
+            "revision": 1,
+            "isStarted": true,
+            "openPageCount": 0,
+            "isOpened": false
+          }
+$ preview.mjs --no-open --port 0 --idle-seconds 120  < list
+  exit 0
+  stdout: {
+            "pageUrl": "http://localhost:62684/",
+            "page": "62684-ec415cef",
+            "songCount": 2,
+            "clipCount": 0,
+            "mentionCount": 2,
+            "revision": 1,
+            "isStarted": true,
+            "openPageCount": 0,
+            "isOpened": false
+          }
+PASS  each first list started a server of its own
+PASS  two ports: http://localhost:62680/ and http://localhost:62684/
+PASS  two pages: 62680-c8174ec3 and 62684-ec415cef
+
+# A swap on each page
+
+(page http://localhost:62680/) swap {"revision":1,"songPosition":1,"mentionPosition":1} -> 204
+PASS  swap on A taken
+(page http://localhost:62684/) swap {"revision":1,"songPosition":2,"mentionPosition":2} -> 204
+PASS  swap on B taken
+
+# Each session reads its own state
+
+$ preview.mjs --state --page 62680-c8174ec3
+  exit 0
+  stdout: {"isRunning":true,"revision":2,"name":"Sunday, slowly","trackIds":["3","2"],"songs":[{"title":"Three","artist":"Somebody","id":"3","asked":null,"replaced":{"title":"One","artist":"Somebody","id":"1","asked":null}},{"title":"Two","artist":"Somebody","id":"2","asked":null,"replaced":null}],"mentions":[{"title":"One","artist":"Somebody","id":"1","asked":null,"wasInPlaylist":true},{"title":"Four","artist":"Somebody","id":"4","asked":null,"wasInPlaylist":false}]}
+$ preview.mjs --state --page 62684-ec415cef
+  exit 0
+  stdout: {"isRunning":true,"revision":2,"name":"Monday, fast","trackIds":["11","14"],"songs":[{"title":"Eleven","artist":"Somebody","id":"11","asked":null,"replaced":null},{"title":"Fourteen","artist":"Somebody","id":"14","asked":null,"replaced":{"title":"Twelve","artist":"Somebody","id":"12","asked":null}}],"mentions":[{"title":"Thirteen","artist":"Somebody","id":"13","asked":null,"wasInPlaylist":false},{"title":"Twelve","artist":"Somebody","id":"12","asked":null,"wasInPlaylist":true}]}
+PASS  A's state: its list, its swap (3 in for 1)
+PASS  B's state: its list, its swap (14 in for 12)
+
+# A revises with the revision it read; B is untouched
+
+$ preview.mjs --no-open --page 62680-c8174ec3  < list
+  exit 0
+  stdout: {
+            "pageUrl": "http://localhost:62680/",
+            "page": "62680-c8174ec3",
+            "songCount": 2,
+            "clipCount": 0,
+            "mentionCount": 2,
+            "revision": 3,
+            "isStarted": false,
+            "openPageCount": 0,
+            "isOpened": false
+          }
+PASS  A's revised list went to A's server, none started
+$ preview.mjs --state --page 62684-ec415cef
+  exit 0
+  stdout: {"isRunning":true,"revision":2,"name":"Monday, fast","trackIds":["11","14"],"songs":[{"title":"Eleven","artist":"Somebody","id":"11","asked":null,"replaced":null},{"title":"Fourteen","artist":"Somebody","id":"14","asked":null,"replaced":{"title":"Twelve","artist":"Somebody","id":"12","asked":null}}],"mentions":[{"title":"Thirteen","artist":"Somebody","id":"13","asked":null,"wasInPlaylist":false},{"title":"Twelve","artist":"Somebody","id":"12","asked":null,"wasInPlaylist":true}]}
+PASS  B's state is exactly as before
+
+# B sends a list that would undo its unread swap: refused by B, A untouched
+
+$ preview.mjs --no-open --page 62684-ec415cef  < list
+  exit 1
+  stderr: Songs were swapped on the page since the last list was sent. Run preview.mjs --state --page <page>, revise the list it prints, and send it with the "revision" it prints.
+PASS  B's list without revision refused in words
+$ preview.mjs --state --page 62680-c8174ec3
+  exit 0
+  stdout: {"isRunning":true,"revision":3,"name":"Sunday, revised","trackIds":["1","2"],"songs":[{"title":"One","artist":"Somebody","id":"1","asked":null,"replaced":null},{"title":"Two","artist":"Somebody","id":"2","asked":null,"replaced":null}],"mentions":[{"title":"Three","artist":"Somebody","id":"3","asked":null,"wasInPlaylist":false},{"title":"Four","artist":"Somebody","id":"4","asked":null,"wasInPlaylist":false}]}
+PASS  A's state is still its revised list
+
+# --state and --stop that name no page are refused and reach nothing
+
+$ preview.mjs --stop
+  exit 1
+  stderr: --stop needs --page <page>, the "page" that the run that first sent this list printed: each playlist has a preview server of its own, and this reaches only the one it names.
+$ preview.mjs --state
+  exit 1
+  stderr: --state needs --page <page>, the "page" that the run that first sent this list printed: each playlist has a preview server of its own, and this reaches only the one it names.
+PASS  --stop alone refused
+PASS  --state alone refused
+$ preview.mjs --stop --page 62680-0c8174ec
+  exit 0
+  stdout: {
+            "isStopped": false
+          }
+PASS  a page of A's port with another id (62680-0c8174ec) stops nothing
+PASS  both servers still serve their page
+
+# A stops its server; B goes on; then B stops
+
+$ preview.mjs --stop --page 62680-c8174ec3
+  exit 0
+  stdout: {
+            "isStopped": true
+          }
+PASS  A's server stopped
+PASS  A's port answers nothing
+PASS  B's server still serves
+$ preview.mjs --no-open --page 62680-c8174ec3  < list
+  exit 1
+  stderr: The preview page 62680-c8174ec3 is no longer served: its server stopped, and the swaps made on the page went with it. Nothing was sent. To show the list again, send it without --page and without a "revision": a new server is started for it.
+PASS  a list for A's stopped page is refused in words, nothing started
+$ preview.mjs --state --page 62680-c8174ec3
+  exit 0
+  stdout: {"isRunning":false}
+PASS  A's state: isRunning false
+$ preview.mjs --stop --page 62684-ec415cef
+  exit 0
+  stdout: {
+            "isStopped": true
+          }
+PASS  B's server stopped
+PASS  B's port answers nothing
+
+records left (names only): server-62680.json, server-62684.json
+PASS  one record a port, two in all
+PASS  the config folder was never made
+
+ALL PASS

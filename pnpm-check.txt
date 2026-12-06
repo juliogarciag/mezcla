@@ -11,9 +11,9 @@
 
 
  Test Files  16 passed (16)
-      Tests  249 passed (249)
-   Start at  19:32:08
-   Duration  2.77s (tests 89%, import 6%, transform 4%, worker 2%)
+      Tests  370 passed (370)
+   Start at  19:34:30
+   Duration  5.24s (tests 92%, import 4%, transform 3%, worker 1%)
 
 
 > mezcla@0.0.0 typecheck <worktree>

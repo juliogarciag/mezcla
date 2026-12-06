@@ -2,23 +2,23 @@
  ✓ playlist-skill/skills/playlist/scripts/lib/apple-music-api.test.ts > requestAppleMusic > refuses to send the tokens anywhere but Apple’s API, and says so 1ms
  ✓ playlist-skill/skills/playlist/scripts/lib/apple-music-api.test.ts > requestAppleMusic > posts a body as JSON, and takes a success with nothing in it 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/apple-music-api.test.ts > requestAppleMusic > fails on a success that is not JSON: that is not a miss 1ms
- ✓ playlist-skill/skills/playlist/scripts/lib/apple-music-api.test.ts > requestAppleMusic > names the request Apple refused and what Apple said, on a 403 1ms
- ✓ playlist-skill/skills/playlist/scripts/lib/apple-music-api.test.ts > requestAppleMusic > answers null to a 404 only when asked to 1ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > readPlaylist > reads a name, a description and catalog ids 2ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/apple-music-api.test.ts > requestAppleMusic > names the request Apple refused and what Apple said, on a 403 0ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/apple-music-api.test.ts > requestAppleMusic > answers null to a 404 only when asked to 0ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > readPlaylist > reads a name, a description and catalog ids 1ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > readPlaylist > says what is wrong with anything else 1ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > saves into the mezcla folder the library has, found on a later page 14ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > saves into the mezcla folder the library has, found on a later page 16ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > creates the folder when the library has none 1ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > does not follow a next page that leaves the library 2ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > creates the folder for a library that answers 404 to the list of folders 1ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > waits and asks again when the list of folders comes too fast after a search 2ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > waits and asks again when the list of folders comes too fast after a search 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > saves nothing and says why when Apple refuses or cannot list the folders 1ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > passes on what Apple says is wrong with a playlist, and holds no token 1ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > says the playlist may exist when the answer to the save is lost 1ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildSaveReport > says the playlist may exist when the answer to the save is lost 2ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > the report of a save > reports what was sent and where 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > readAddition > reads a playlist by its id or by its name, and each catalog id once 0ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > readAddition > says what is wrong with anything else 1ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > readAddition > says what is wrong with anything else 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > adds to the end of a playlist of the mezcla folder, through Apple only 1ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > finds the playlist by its name, whatever its capitals 1ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > finds the playlist by its name, whatever its capitals 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > leaves out and names a song the playlist already holds, also one on a later page 1ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > writes nothing when the playlist holds every song already 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > takes a playlist with no songs, which Apple answers 404 for 0ms
@@ -28,8 +28,8 @@
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > prints a name of the library cut short and without what a terminal would act on 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > refuses a folder whose id is not shaped like one, and asks for nothing with it 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > refuses when no mezcla folder is found, and creates none 0ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > finds a playlist on a later page of the folder 0ms
- ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > reads a playlist of 30 pages, and adds nothing to one that goes on after them 4ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > finds a playlist on a later page of the folder 1ms
+ ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > reads a playlist of 30 pages, and adds nothing to one that goes on after them 3ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > adds nothing when Apple names a next page that is not a page of the same list 1ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > adds nothing when a later page is missing, is no list or holds nothing with more to come 2ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > asks for the rest by its place when Apple counts more songs than it gave and names no page 0ms
@@ -38,17 +38,22 @@
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > passes on what Apple says is wrong with an add, and holds no token 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > says the songs may be there when the answer to the add is lost 0ms
  ✓ playlist-skill/skills/playlist/scripts/lib/library.test.ts > buildAddReport > says so too when Apple answers the add with an error of its own 0ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > connect.mjs creates the files to fill in, says what goes in each and prints nothing else 108ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > check.mjs creates the files to fill in, says what goes in each and prints nothing else 80ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > search.mjs and save.mjs check their input before anything else, with no stack 81ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > add.mjs checks its input before anything else, with no stack, and opens no path 160ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > a script takes no file to read: a path given to search.mjs is not opened 40ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > starts the server, sends the list, prints where the page is, and leaves the config folder alone 273ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > sends the next list to the server that runs, and stops it when asked 475ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > starts the server again after it stopped, and says so 470ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > takes nothing on its command line but its options: a path given to it is not opened 551ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > checks its input with no stack, and starts no server for a list it cannot read 150ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > refuses a temporary folder inside the config folder, and writes nothing there 51ms
- ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview-server.mjs > is not run by hand: without what preview.mjs gives it, or with a path, it says so in one line and ends 103ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > connect.mjs creates the files to fill in, says what goes in each and prints nothing else 111ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > check.mjs creates the files to fill in, says what goes in each and prints nothing else 84ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > search.mjs and save.mjs check their input before anything else, with no stack 82ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > add.mjs checks its input before anything else, with no stack, and opens no path 163ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > the scripts, run with no config > a script takes no file to read: a path given to search.mjs is not opened 43ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > starts the server, sends the list, prints where the page is, and leaves the config folder alone 297ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > sends the next list to the server that runs, and stops it when asked 514ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > shows a list with no mentions, as search.mjs alone gives one 251ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > starts the server again after it stopped, and says so 501ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > takes nothing on its command line but its options: a path given to it is not opened 582ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > takes --state or --stop alone: with another option or a path it is refused, and the path is not opened 473ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > --state says no server runs when none does, and starts none 161ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > --state prints the list as the page shows it on one line, and the next list names its revision once songs were swapped 785ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > --state reads nothing from standard input and prints no key 493ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > checks its input with no stack, and starts no server for a list it cannot read 157ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview.mjs > refuses a temporary folder inside the config folder, and writes nothing there 54ms
+ ✓ playlist-skill/skills/playlist/scripts/scripts.test.ts > preview-server.mjs > is not run by hand: without what preview.mjs gives it, or with a path, it says so in one line and ends 105ms
  Test Files  3 passed (3)
-      Tests  52 passed (52)
+      Tests  57 passed (57)

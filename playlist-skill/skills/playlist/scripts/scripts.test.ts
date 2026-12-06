@@ -57,6 +57,46 @@ describe('the scripts, run with no config', () => {
     expect(save.stderr).toBe('Track 1 is not a catalog id: use the "id" search.mjs gave.\n');
   });
 
+  it('add.mjs checks its input before anything else, with no stack, and opens no path', async () => {
+    const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
+
+    const unreadable = await runScriptFile('add.mjs', { configDirectory, args: [], input: 'nope' });
+    const outside = await runScriptFile('add.mjs', {
+      configDirectory,
+      args: [],
+      input: '{ "playlistId": "p.a/../../x", "trackIds": ["1"] }',
+    });
+    // A path on its command line is not its input: what is piped in is, and it is checked.
+    const withPath = await runScriptFile('add.mjs', {
+      configDirectory,
+      args: [fileURLToPath(import.meta.url)],
+      input: '{ "name": "Sunday", "trackIds": [] }',
+    });
+    expect(unreadable).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr:
+        'The addition is not valid JSON. Give { "playlistId", "trackIds" } or { "name", "trackIds" }.\n',
+    });
+    expect(outside.stderr).toBe(
+      '"playlistId" is not a playlist\'s id: use the "playlistId" save.mjs printed.\n',
+    );
+    expect(withPath.stderr).toBe('"trackIds" is a list of 1 to 300 catalog ids from search.mjs.\n');
+    // Nothing was read or made for input that is wrong.
+    await expect(stat(configDirectory)).rejects.toThrow('ENOENT');
+
+    // Input that is right gets as far as the config, which a test's folder does not have.
+    const unconfigured = await runScriptFile('add.mjs', {
+      configDirectory,
+      args: [],
+      input: '{ "playlistId": "p.abc", "trackIds": ["1"] }',
+    });
+
+    expect(unconfigured.exitCode).toBe(1);
+    expect(unconfigured.stdout).toBe('');
+    expect(unconfigured.stderr).toContain('Mezcla is not set up yet');
+  });
+
   it('a script takes no file to read: a path given to search.mjs is not opened', async () => {
     const configDirectory = join(await mkdtemp(join(tmpdir(), 'mezcla-run-')), 'mezcla');
 

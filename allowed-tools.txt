@@ -1,0 +1,1 @@
+5:allowed-tools: Bash(node ${CLAUDE_SKILL_DIR}/scripts/search.mjs *), Bash(node ${CLAUDE_SKILL_DIR}/scripts/check.mjs), Bash(node ${CLAUDE_SKILL_DIR}/scripts/preview.mjs *)

@@ -1,0 +1,38 @@
+$ echo 'nope' | node add.mjs 
+The addition is not valid JSON. Give { "playlistId", "trackIds" } or { "name", "trackIds" }.
+
+$ echo '{ "trackIds": ["1"] }' | node add.mjs 
+Say which playlist with "playlistId" (the one save.mjs printed) or with "name", not both.
+
+$ echo '{ "playlistId": "p.a/../../x", "trackIds": ["1"] }' | node add.mjs 
+"playlistId" is not a playlist's id: use the "playlistId" save.mjs printed.
+
+$ echo '{ "playlistId": "p.abc", "name": "Sunday", "trackIds": ["1"] }' | node add.mjs 
+Say which playlist with "playlistId" (the one save.mjs printed) or with "name", not both.
+
+$ echo '{ "name": "Sunday", "trackIds": ["../etc"] }' | node add.mjs 
+Track 1 is not a catalog id: use the "id" search.mjs gave.
+
+$ echo '{ "name": "Sunday", "trackIds": [] }' | node add.mjs playlist-skill/skills/playlist/scripts/add.mjs
+"trackIds" is a list of 1 to 300 catalog ids from search.mjs.
+
+files in the config folder after six runs with input that is wrong: 0
+
+# Input that is right, with no config: it stops at the config and reaches nothing.
+$ echo '{ "playlistId": "p.abc", "trackIds": ["1440818839"] }' | node add.mjs 
+Mezcla is not set up yet: there is no <temporary config folder>/config.jsonc.
+
+Two files to fill in were created for you:
+  1. <temporary config folder>/config.jsonc
+     Paste your Team ID and your Key ID. Its comments say where to find them.
+  2. <temporary config folder>/private-key.p8
+     Paste the contents of the .p8 file Apple gave you for that key.
+
+To open both in TextEdit:
+  open -e "<temporary config folder>/config.jsonc" "<temporary config folder>/private-key.p8"
+
+Then run this command again.
+
+$ echo '{ "name": "Sunday, slowly", "trackIds": ["1440818839"] }' | node add.mjs 
+<temporary config folder>/config.jsonc is not filled in yet: "teamId" still holds the placeholder; "keyId" still holds the placeholder. Its comments say where to find each.
+

@@ -1,0 +1,35 @@
+
+> mezcla@0.0.0 check <worktree>
+> pnpm test && pnpm typecheck && pnpm lint && pnpm format:check && pnpm knip
+
+
+> mezcla@0.0.0 test <worktree>
+> vitest run
+
+
+ RUN  v5.1.2 <worktree>
+
+
+ Test Files  16 passed (16)
+      Tests  249 passed (249)
+   Start at  19:32:08
+   Duration  2.77s (tests 89%, import 6%, transform 4%, worker 2%)
+
+
+> mezcla@0.0.0 typecheck <worktree>
+> tsc --noEmit
+
+
+> mezcla@0.0.0 lint <worktree>
+> eslint .
+
+
+> mezcla@0.0.0 format:check <worktree>
+> prettier --check .
+
+Checking formatting...
+All matched files use Prettier code style!
+
+> mezcla@0.0.0 knip <worktree>
+> knip
+

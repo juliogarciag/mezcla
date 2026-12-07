@@ -87,6 +87,8 @@ An install made as a personal skill is the checkout itself: `git pull` in it.
 
 Ask Claude Code for a playlist ("make me a playlist for a slow Sunday"), or type `/mezcla:playlist` (`/playlist` when installed as a personal skill). It proposes a list and as many honorable mentions, songs that nearly made it, matches both in the catalog, shows what was not found or is not the song asked for, revises with you, and saves when you say yes.
 
+A playlist that is saved can still get more songs: ask for one more, in the same conversation or in a later one by the playlist's name, and Claude matches it and adds it when you say yes. Songs are added at the end, because that is all Apple's API does: drag a song into place, or remove one, in the Music app. Only a playlist in the `mezcla` folder is added to, and a song the playlist already holds is not added again.
+
 To hear the list before it is saved, Claude puts it on a preview page once the list is matched, gives you its address and asks once whether to open it for you: one card a song, with its cover, title, artist and album, and a link to it in Apple Music. The cover is the play button for Apple's clip of the song, about 30 seconds: it pauses and resumes, shows how far the clip has played on a bar that can be dragged to another point, and stops whichever other clip was playing. Songs with no match or no clip say so on their card. Say in the conversation what to change, and the page that is open changes in place: no new tab, no reload, and a clip that is playing goes on when its song is still in the list.
 
 Each card also has a Swap button. It opens a dialog with the song going out pinned at the top, the song coming in beside it, and the honorable mentions below, each with its clip to play. Choose a mention and confirm on the button that names both songs: the mention takes that place in the playlist, its card says which song it replaced, and the song that went out joins the mentions, from where it can be brought back the same way. A swap made on the page counts without your saying anything: Claude reads the list back from the page before it revises and before it saves, and tells you which songs you swapped in before the save. Swaps live in the page's server: if it has stopped before Claude read them (30 minutes with no change), Claude says they are lost and asks before saving.
@@ -95,7 +97,7 @@ The page is served from your own machine. For each playlist, a script starts a s
 
 After your yes, in the Claude desktop app Claude opens the page in the app's own browser pane, next to the conversation. In a terminal session the script opens it in Safari, because Apple's clips do not play in every browser; to have it open in your default browser instead, add `"previewBrowser": "default"` to `~/.config/mezcla/config.jsonc`. When a clip does not play, its card says whether the browser cannot play Apple's clips or the clip did not load. Apple does not say how long a clip's address keeps working, so a list picked up another day is matched again.
 
-The save is the one step the skill does not pre-approve, so Claude Code asks you before it runs, unless your own permission settings already allow it.
+Saving a playlist and adding to one are the two steps that change your library, and the skill pre-approves neither, so Claude Code asks you before each runs, unless your own permission settings already allow it.
 
 ## The scripts
 
@@ -109,6 +111,7 @@ They are in `playlist-skill/skills/playlist/scripts/`, plain `.mjs` that Node ru
 | `preview.mjs` | A name, the matched songs and the honorable mentions as JSON on standard input, shown on the page to listen to them on. With no `--page` it starts a server for that playlist and prints its `page` (such as `8792-3fa9c1d2`); with `--page <page>` it sends the list to that playlist's server. It opens the page when none is open. `--no-open` opens nothing, `--state --page <page>` prints the list as that page shows it, with the swaps made there, `--stop --page <page>` stops that server and no other, `--port <n>` (8792; 0 for any free port, or 1024 to 65535, not 8791) and `--idle-seconds <n>` (1800 at most) change where a new server listens and how long it waits. It asks Apple nothing and reads neither the key nor the sign-in. |
 | `preview-server.mjs` | A page's server, as a process of its own, one a playlist. `preview.mjs` starts it; it is not run by hand. |
 | `save.mjs` | A name and catalog ids as JSON on standard input, a playlist in the `mezcla` folder. |
+| `add.mjs` | A playlist of the `mezcla` folder, by the id `save.mjs` printed or by its name, and catalog ids as JSON on standard input, added at its end. A song it already holds is left out. |
 
 `MEZCLA_CONFIG_DIR` moves `~/.config/mezcla` somewhere else.
 

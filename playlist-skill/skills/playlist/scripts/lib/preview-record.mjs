@@ -3,20 +3,29 @@ import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 /**
- * Where the preview server is: its port, and the key a list has to come with proof of. The
- * server writes this when it starts and `preview.mjs` reads it to send the next list, so the two
- * find each other with nothing printed. It is one file in a folder of its own under the system's
- * temporary folder, both readable by the user only, and never inside the config folder or the
- * skill's own folder.
+ * Where a preview server is: its port, the key a list has to come with proof of, and the id that
+ * tells it from a server that had the port before. Each playlist has a server of its own, and each
+ * server a record of its own, named by its port. The server writes it when it starts and
+ * `preview.mjs` reads it to send the next list. The records are files in a folder of their own
+ * under the system's temporary folder, all readable by the user only, and never inside the config
+ * folder or the skill's own folder.
  */
 
-const RECORD_FILE_NAME = 'server.json';
 const KEY_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const SERVER_ID_PATTERN = /^[0-9a-f]{8}$/;
+const PAGE_PATTERN = /^([1-9]\d{3,4})-([0-9a-f]{8})$/;
+const PORT_MIN = 1024;
+const PORT_MAX = 65535;
 
 /**
  * @typedef {object} PreviewRecord
  * @property {number} port
  * @property {string} key What a request to the server has to prove. It is never printed or sent.
+ * @property {string} id What tells this server from another that had the port. It is no secret.
+ *
+ * @typedef {object} PreviewPage What a session names its server by: `<port>-<id>`, read.
+ * @property {number} port
+ * @property {string} id
  */
 
 /**
@@ -73,31 +82,55 @@ export async function openRecordDirectory(options) {
 }
 
 /**
- * The record, or null when there is none that can be used.
+ * The record of the server on a port, or null when there is none that can be used. A record that
+ * names another port than the one its file is named for is none.
  * @param {string} recordDirectory
+ * @param {number} port
  * @returns {Promise<PreviewRecord | null>}
  */
-export async function readPreviewRecord(recordDirectory) {
+export async function readPreviewRecord(recordDirectory, port) {
+  if (!isPreviewPort(port)) {
+    return null;
+  }
   let record;
   try {
-    record = JSON.parse(await readFile(join(recordDirectory, RECORD_FILE_NAME), 'utf8'));
+    record = JSON.parse(await readFile(join(recordDirectory, buildRecordFileName(port)), 'utf8'));
   } catch {
     return null;
   }
   const isRecord =
     typeof record === 'object' &&
     record !== null &&
-    isPort(record.port) &&
-    isPreviewKey(record.key);
-  return isRecord ? { port: record.port, key: record.key } : null;
+    record.port === port &&
+    isPreviewKey(record.key) &&
+    isServerId(record.id);
+  return isRecord ? { port, key: record.key, id: record.id } : null;
 }
 
 /**
+ * The record of the server a session names, or null when that server is gone: no record of its
+ * port, or the record of another server that took the port since.
+ * @param {string} recordDirectory
+ * @param {PreviewPage} page
+ * @returns {Promise<PreviewRecord | null>}
+ */
+export async function findPageRecord(recordDirectory, page) {
+  const record = await readPreviewRecord(recordDirectory, page.port);
+  const isPageServer = record !== null && record.id === page.id;
+  return isPageServer ? record : null;
+}
+
+/**
+ * Writes a server's record over the one of its port, which was a server that is gone: the port
+ * is the new server's.
  * @param {string} recordDirectory
  * @param {PreviewRecord} record
  */
 export async function writePreviewRecord(recordDirectory, record) {
-  const recordPath = join(recordDirectory, RECORD_FILE_NAME);
+  if (!isPreviewPort(record.port)) {
+    throw new Error('A preview server is recorded by the port it listens on.');
+  }
+  const recordPath = join(recordDirectory, buildRecordFileName(record.port));
   // Written to a new file that only the user can read from its first byte, then moved over the
   // old one: a reader finds the old record or the new one, never half of either.
   const temporaryPath = `${recordPath}.${randomBytes(8).toString('hex')}.tmp`;
@@ -127,11 +160,61 @@ export function isPreviewKey(value) {
 }
 
 /**
+ * A new id for a server: 4 random bytes, as 8 characters. It is printed, and proves nothing.
+ * @returns {string}
+ */
+export function makeServerId() {
+  return randomBytes(4).toString('hex');
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is string}
+ */
+export function isServerId(value) {
+  return typeof value === 'string' && SERVER_ID_PATTERN.test(value);
+}
+
+/**
+ * What a session names a server by, as `preview.mjs` prints it and takes it back.
+ * @param {{ port: number, id: string }} record
+ * @returns {string}
+ */
+export function buildPageName(record) {
+  return `${record.port}-${record.id}`;
+}
+
+/**
+ * The port and the id a page's name holds, or null when the text is no such name.
+ * @param {string | undefined} text
+ * @returns {PreviewPage | null}
+ */
+export function readPageName(text) {
+  const parts = PAGE_PATTERN.exec(text ?? '');
+  if (parts === null) {
+    return null;
+  }
+  const port = Number(parts[1]);
+  return isPreviewPort(port) ? { port, id: parts[2] ?? '' } : null;
+}
+
+/**
+ * A port a preview server can listen and be recorded on: one any program may take.
  * @param {unknown} value
  * @returns {value is number}
  */
-function isPort(value) {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 65536;
+export function isPreviewPort(value) {
+  const isNumber = typeof value === 'number' && Number.isInteger(value);
+  return isNumber && value >= PORT_MIN && value <= PORT_MAX;
+}
+
+/**
+ * The name of a port's record. The port is a checked number: nothing given on a command line
+ * reaches a path but through it.
+ * @param {number} port
+ */
+function buildRecordFileName(port) {
+  return `server-${port}.json`;
 }
 
 /**

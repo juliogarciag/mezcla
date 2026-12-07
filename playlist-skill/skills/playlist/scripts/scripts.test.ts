@@ -111,25 +111,29 @@ describe('the scripts, run with no config', () => {
 });
 
 // The one script that needs no config: it shows what it is given on a page its own server serves.
-// Each run here is the real thing but for the browser: a server process of its own, on a port
-// the system picks, found again through the record under a temporary folder made for the test.
+// Each run here is the real thing but for the browser: a server process of its own for each list
+// sent with no page named, on a port the system picks, found again through the record of that
+// port under a temporary folder made for the test.
 describe('preview.mjs', () => {
   afterEach(async () => {
     for (const run of previewRuns.splice(0)) {
-      await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
+      for (const page of run.pages) {
+        await runScriptFile('preview.mjs', { ...run, args: ['--stop', '--page', page], input: '' });
+      }
     }
   });
 
-  it('starts the server, sends the list, prints where the page is, and leaves the config folder alone', async () => {
+  it('starts a server for the list, prints where the page is and what names it, and leaves the config folder alone', async () => {
     const run = await makePreviewRun();
 
-    const first = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+    const first = await startPage(run, PREVIEW_INPUT);
 
     expect(first.stderr).toBe('');
     expect(first.exitCode).toBe(0);
-    const report = JSON.parse(first.stdout) as { pageUrl: string };
+    const report = JSON.parse(first.stdout) as { pageUrl: string; page: string };
     expect(report).toEqual({
       pageUrl: report.pageUrl,
+      page: report.page,
       songCount: 2,
       clipCount: 1,
       mentionCount: 2,
@@ -139,6 +143,9 @@ describe('preview.mjs', () => {
       isOpened: false,
     });
     expect(report.pageUrl).toMatch(/^http:\/\/localhost:\d+\/$/);
+    const port = Number(new URL(report.pageUrl).port);
+    // The port, and eight characters that tell this server from the next on that port.
+    expect(report.page).toMatch(new RegExp(`^${port}-[0-9a-f]{8}$`));
     // The server outlived the command that started it, and serves the page and the list.
     const page = await fetch(report.pageUrl);
     expect(await page.text()).toContain('<script src="/preview.js"></script>');
@@ -150,18 +157,20 @@ describe('preview.mjs', () => {
     // Where the server is, is on record under the temporary folder, for the user only.
     const recordDirectory = await findRecordDirectory(run);
     expect((await stat(recordDirectory)).mode & 0o777).toBe(0o700);
-    expect(await readdir(recordDirectory)).toEqual(['server.json']);
-    const record = await readPreviewRecord(recordDirectory);
+    expect(await readdir(recordDirectory)).toEqual([`server-${port}.json`]);
+    const record = await readPreviewRecord(recordDirectory, port);
+    expect(record?.key).toHaveLength(43);
     expect(first.stdout).not.toContain(record?.key);
   });
 
-  it('sends the next list to the server that runs, and stops it when asked', async () => {
+  it('sends the next list to the server of the page it names, and stops that server when asked', async () => {
     const run = await makePreviewRun();
-    const first = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
-    const pageUrl = (JSON.parse(first.stdout) as { pageUrl: string }).pageUrl;
+    const first = await startPage(run, PREVIEW_INPUT);
+    const started = JSON.parse(first.stdout) as { pageUrl: string; page: string };
 
     const second = await runScriptFile('preview.mjs', {
       ...run,
+      args: ['--no-open', '--page', started.page],
       input: JSON.stringify({
         name: 'Revised',
         songs: [{ title: 'One', artist: 'Two' }],
@@ -170,13 +179,15 @@ describe('preview.mjs', () => {
         ],
       }),
     });
-    const list = await readFirstList(pageUrl);
-    const stop = await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
-    const again = await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
+    const list = await readFirstList(started.pageUrl);
+    const stopArgs = ['--stop', '--page', started.page];
+    const stop = await runScriptFile('preview.mjs', { ...run, args: stopArgs, input: '' });
+    const again = await runScriptFile('preview.mjs', { ...run, args: stopArgs, input: '' });
 
     expect(second.stderr).toBe('');
     expect(JSON.parse(second.stdout)).toEqual({
-      pageUrl,
+      pageUrl: started.pageUrl,
+      page: started.page,
       songCount: 1,
       clipCount: 0,
       mentionCount: 1,
@@ -188,16 +199,13 @@ describe('preview.mjs', () => {
     expect(list).toContain('"name":"Revised"');
     expect(stop).toEqual({ exitCode: 0, stdout: '{\n  "isStopped": true\n}\n', stderr: '' });
     expect(again).toEqual({ exitCode: 0, stdout: '{\n  "isStopped": false\n}\n', stderr: '' });
-    await expect(fetch(pageUrl)).rejects.toThrow();
+    await expect(fetch(started.pageUrl)).rejects.toThrow();
   });
 
   it('shows a list with no mentions, as search.mjs alone gives one', async () => {
     const run = await makePreviewRun();
 
-    const result = await runScriptFile('preview.mjs', {
-      ...run,
-      input: JSON.stringify({ name: 'Sunday, slowly', songs: SONGS }),
-    });
+    const result = await startPage(run, JSON.stringify({ name: 'Sunday, slowly', songs: SONGS }));
 
     expect(result.stderr).toBe('');
     expect(result.exitCode).toBe(0);
@@ -210,67 +218,205 @@ describe('preview.mjs', () => {
     });
   });
 
-  it('starts the server again after it stopped, and says so', async () => {
+  it('gives two playlists a server each: a list, a swap, a state and a stop reach only the page they name', async () => {
     const run = await makePreviewRun();
-    await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
-    await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
+    const sunday = JSON.parse((await startPage(run, PREVIEW_INPUT)).stdout) as PageReport;
+    const monday = JSON.parse(
+      (await startPage(run, JSON.stringify({ ...PREVIEW, name: 'Monday' }))).stdout,
+    ) as PageReport;
+    const readState = async (page: string) => {
+      const args = ['--state', '--page', page];
+      const state = await runScriptFile('preview.mjs', { ...run, args, input: '' });
+      return JSON.parse(state.stdout) as { name: string; revision: number; trackIds: string[] };
+    };
 
-    const next = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+    // A swap on the first page, and a revised list for the second.
+    const swapStatus = await sendSwap(sunday.pageUrl, {
+      revision: 1,
+      songPosition: 2,
+      mentionPosition: 1,
+    });
+    const revised = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--no-open', '--page', monday.page],
+      input: JSON.stringify({ ...PREVIEW, name: 'Monday, revised' }),
+    });
+    const sundayState = await readState(sunday.page);
+    const mondayState = await readState(monday.page);
+    // The first one is stopped: the second goes on, with its list.
+    const stop = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--stop', '--page', sunday.page],
+      input: '',
+    });
+    const mondayAfterwards = await readState(monday.page);
 
-    expect(next.stderr).toBe('');
-    expect(JSON.parse(next.stdout)).toMatchObject({ isStarted: true, songCount: 2 });
+    expect(sunday).toMatchObject({ isStarted: true, revision: 1 });
+    expect(monday).toMatchObject({ isStarted: true, revision: 1 });
+    expect(monday.pageUrl).not.toBe(sunday.pageUrl);
+    expect(swapStatus).toBe(204);
+    expect(revised.stderr).toBe('');
+    expect(JSON.parse(revised.stdout)).toMatchObject({ pageUrl: monday.pageUrl, revision: 2 });
+    // Each has its own list, its own swaps and its own count of them.
+    expect(sundayState).toMatchObject({
+      name: 'Sunday, slowly',
+      revision: 2,
+      trackIds: ['1', '7'],
+    });
+    expect(mondayState).toMatchObject({ name: 'Monday, revised', revision: 2, trackIds: ['1'] });
+    expect(JSON.parse(stop.stdout)).toEqual({ isStopped: true });
+    await expect(fetch(sunday.pageUrl)).rejects.toThrow();
+    expect(mondayAfterwards).toEqual(mondayState);
+    // A record each, and each server its own key.
+    const recordDirectory = await findRecordDirectory(run);
+    const ports = [sunday, monday].map((report) => Number(new URL(report.pageUrl).port));
+    const records = await Promise.all(
+      ports.map((port) => readPreviewRecord(recordDirectory, port)),
+    );
+    expect(records[0]?.key).toHaveLength(43);
+    expect(records[1]?.key).toHaveLength(43);
+    expect(records[0]?.key).not.toBe(records[1]?.key);
+  });
+
+  it('says so in words when the page it names is no longer served, starts nothing, and starts anew only without --page', async () => {
+    const run = await makePreviewRun();
+    const first = JSON.parse((await startPage(run, PREVIEW_INPUT)).stdout) as PageReport;
+    await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--stop', '--page', first.page],
+      input: '',
+    });
+
+    const gone = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--no-open', '--page', first.page],
+      input: PREVIEW_INPUT,
+    });
+    const state = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--state', '--page', first.page],
+      input: '',
+    });
+    const recordsAfterwards = await readdir(await findRecordDirectory(run));
+    const next = JSON.parse((await startPage(run, PREVIEW_INPUT)).stdout) as PageReport;
+
+    expect(gone).toEqual({
+      exitCode: 1,
+      stdout: '',
+      stderr: `The preview page ${first.page} is no longer served: its server stopped, and the swaps made on the page went with it. Nothing was sent. To show the list again, send it without --page and without a "revision": a new server is started for it.\n`,
+    });
+    expect(state).toEqual({ exitCode: 0, stdout: '{"isRunning":false}\n', stderr: '' });
+    // Nothing came to listen for the list that named a page: the one record is the stopped one's.
+    await expect(fetch(first.pageUrl)).rejects.toThrow();
+    expect(recordsAfterwards).toEqual([`server-${new URL(first.pageUrl).port}.json`]);
+    expect(next).toMatchObject({ isStarted: true, songCount: 2, revision: 1 });
+    expect(next.page).not.toBe(first.page);
   });
 
   it('takes nothing on its command line but its options: a path given to it is not opened', async () => {
     const run = await makePreviewRun();
-    const refused = [
-      ['--no-open', fileURLToPath(import.meta.url)],
-      ['--port'],
-      ['--port', '70000'],
-      ['--port', '-1'],
+    const path = fileURLToPath(import.meta.url);
+    const refused: [string[], string][] = [
+      [['--no-open', path], USAGE],
+      [['--port'], USAGE],
+      [['--port', '70000'], USAGE],
+      [['--port', '-1'], USAGE],
       // Not a port only an administrator may take, and not the sign-in's.
-      ['--port', '1023'],
-      ['--port', '8791'],
-      ['--idle-seconds', '0'],
-      ['--idle-seconds', '1e3'],
+      [['--port', '1023'], USAGE],
+      [['--port', '8791'], USAGE],
+      [['--idle-seconds', '0'], USAGE],
+      [['--idle-seconds', '1e3'], USAGE],
       // Shorter than the 30 minutes, never longer.
-      ['--idle-seconds', '1801'],
-      ['--open'],
+      [['--idle-seconds', '1801'], USAGE],
+      [['--open'], USAGE],
+      // A page is a port and eight characters, as a run printed it: never a path.
+      [['--page'], PAGE_FORMAT_PROBLEM],
+      [['--page', '8792'], PAGE_FORMAT_PROBLEM],
+      [['--page', path], PAGE_FORMAT_PROBLEM],
+      [['--page', '../../8792-3fa9c1d2'], PAGE_FORMAT_PROBLEM],
+      [['--page', '8792-3fa9c1d2/..'], PAGE_FORMAT_PROBLEM],
+      [['--page', '0-3fa9c1d2'], PAGE_FORMAT_PROBLEM],
+      [['--page', '80-3fa9c1d2'], PAGE_FORMAT_PROBLEM],
+      [['--page', '70000-3fa9c1d2'], PAGE_FORMAT_PROBLEM],
+      [['--page', '8792-3FA9C1D2'], PAGE_FORMAT_PROBLEM],
+      // A port and a wait are a new server's: a page that is named has both.
+      [['--page', '8792-3fa9c1d2', '--port', '0'], USAGE],
+      [['--idle-seconds', '5', '--page', '8792-3fa9c1d2'], USAGE],
+      // Named once: of two pages, neither is the one that was meant.
+      [['--page', '8792-3fa9c1d2', '--page', '8793-3fa9c1d2'], USAGE],
+      [['--state', '--page', '8792-3fa9c1d2', '--page', '8792-3fa9c1d2'], USAGE],
     ];
 
-    for (const args of refused) {
+    for (const [args, stderr] of refused) {
       const result = await runScriptFile('preview.mjs', { ...run, args, input: PREVIEW_INPUT });
-      expect([args, result]).toEqual([args, { exitCode: 1, stdout: '', stderr: USAGE }]);
+      expect([args, result]).toEqual([args, { exitCode: 1, stdout: '', stderr }]);
     }
     expect(await readdir(run.temporaryDirectory)).toEqual([]);
   });
 
-  it('takes --state or --stop alone: with another option or a path it is refused, and the path is not opened', async () => {
+  it('takes --state or --stop with --page and nothing else: with another option or a path it is refused, and the path is not opened', async () => {
     const run = await makePreviewRun();
-    const refused = [
-      ['--state', '--stop'],
-      ['--stop', '--state'],
-      ['--state', '--no-open'],
-      ['--no-open', '--state'],
-      ['--stop', '--port', '0'],
-      ['--state', '--state'],
-      ['--state', fileURLToPath(import.meta.url)],
-      ['--stop', fileURLToPath(import.meta.url)],
+    const path = fileURLToPath(import.meta.url);
+    const page = ['--page', '8792-3fa9c1d2'];
+    const refused: [string[], string][] = [
+      [['--state', '--stop', ...page], USAGE],
+      [['--state', ...page, '--no-open'], USAGE],
+      [['--no-open', '--state', ...page], USAGE],
+      [['--stop', ...page, '--port', '0'], USAGE],
+      [['--state', '--state', ...page], USAGE],
+      [['--state', ...page, path], USAGE],
+      [['--stop', path, ...page], USAGE],
+      [['--stop', '--page', path], PAGE_FORMAT_PROBLEM],
     ];
 
-    for (const args of refused) {
+    for (const [args, stderr] of refused) {
       const result = await runScriptFile('preview.mjs', { ...run, args, input: PREVIEW_INPUT });
-      expect([args, result]).toEqual([args, { exitCode: 1, stdout: '', stderr: USAGE }]);
+      expect([args, result]).toEqual([args, { exitCode: 1, stdout: '', stderr }]);
     }
     // Nothing was looked for, started or stopped: not even the record's folder was made.
     expect(await readdir(run.temporaryDirectory)).toEqual([]);
   });
 
-  it('--state says no server runs when none does, and starts none', async () => {
+  it('refuses --state and --stop that name no page, and reads and stops no server', async () => {
     const run = await makePreviewRun();
+    const first = JSON.parse((await startPage(run, PREVIEW_INPUT)).stdout) as PageReport;
+    const refused: [string[], string][] = [
+      [['--state'], '--state'],
+      [['--stop'], '--stop'],
+      [['--stop', '--no-open'], '--stop'],
+      [['--state', '--port', '0'], '--state'],
+    ];
 
-    const state = await runScriptFile('preview.mjs', { ...run, args: ['--state'], input: '' });
-    const stop = await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
+    for (const [args, option] of refused) {
+      const result = await runScriptFile('preview.mjs', { ...run, args, input: '' });
+      expect([args, result]).toEqual([
+        args,
+        { exitCode: 1, stdout: '', stderr: `${option} ${PAGE_PROBLEM}` },
+      ]);
+    }
+    // The server that runs was not stopped by a stop that named none.
+    const state = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--state', '--page', first.page],
+      input: '',
+    });
+    expect(JSON.parse(state.stdout)).toMatchObject({ isRunning: true, revision: 1 });
+  });
+
+  it('--state and --stop say no server runs for a page that was never served, and start none', async () => {
+    const run = await makePreviewRun();
+    const page = ['--page', '8792-3fa9c1d2'];
+
+    const state = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--state', ...page],
+      input: '',
+    });
+    const stop = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--stop', ...page],
+      input: '',
+    });
 
     expect(state).toEqual({ exitCode: 0, stdout: '{"isRunning":false}\n', stderr: '' });
     expect(stop).toEqual({ exitCode: 0, stdout: '{\n  "isStopped": false\n}\n', stderr: '' });
@@ -279,28 +425,73 @@ describe('preview.mjs', () => {
     await expect(stat(run.configDirectory)).rejects.toThrow('ENOENT');
   });
 
+  it('reaches no server with the port of a page and another id: the page before it on that port is gone', async () => {
+    const run = await makePreviewRun();
+    const first = JSON.parse((await startPage(run, PREVIEW_INPUT)).stdout) as PageReport;
+    const port = new URL(first.pageUrl).port;
+    // The same port, and an id that differs in its first character.
+    const otherCharacter = first.page.slice(-8).startsWith('0') ? '1' : '0';
+    const earlierPage = `${port}-${otherCharacter}${first.page.slice(-7)}`;
+
+    const state = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--state', '--page', earlierPage],
+      input: '',
+    });
+    const sent = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--no-open', '--page', earlierPage],
+      input: JSON.stringify({ ...PREVIEW, name: 'Not for this page' }),
+    });
+    const stop = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--stop', '--page', earlierPage],
+      input: '',
+    });
+    const current = await runScriptFile('preview.mjs', {
+      ...run,
+      args: ['--state', '--page', first.page],
+      input: '',
+    });
+
+    expect(state).toEqual({ exitCode: 0, stdout: '{"isRunning":false}\n', stderr: '' });
+    expect(sent.exitCode).toBe(1);
+    expect(sent.stderr).toContain(`The preview page ${earlierPage} is no longer served`);
+    expect(JSON.parse(stop.stdout)).toEqual({ isStopped: false });
+    // The server that has the port now was not read, sent a list or stopped.
+    expect(JSON.parse(current.stdout)).toEqual({ isRunning: true, ...CURRENT_LIST });
+  });
+
   it('--state prints the list as the page shows it on one line, and the next list names its revision once songs were swapped', async () => {
     const run = await makePreviewRun();
-    const first = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
-    const pageUrl = (JSON.parse(first.stdout) as { pageUrl: string }).pageUrl;
+    const first = JSON.parse((await startPage(run, PREVIEW_INPUT)).stdout) as PageReport;
+    const pageUrl = first.pageUrl;
+    const stateArgs = ['--state', '--page', first.page];
+    const listArgs = ['--no-open', '--page', first.page];
 
-    const sent = await runScriptFile('preview.mjs', { ...run, args: ['--state'], input: '' });
+    const sent = await runScriptFile('preview.mjs', { ...run, args: stateArgs, input: '' });
     const swapStatus = await sendSwap(pageUrl, {
       revision: 1,
       songPosition: 2,
       mentionPosition: 1,
     });
-    const swapped = await runScriptFile('preview.mjs', { ...run, args: ['--state'], input: '' });
-    const unread = await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+    const swapped = await runScriptFile('preview.mjs', { ...run, args: stateArgs, input: '' });
+    const unread = await runScriptFile('preview.mjs', {
+      ...run,
+      args: listArgs,
+      input: PREVIEW_INPUT,
+    });
     const stale = await runScriptFile('preview.mjs', {
       ...run,
+      args: listArgs,
       input: JSON.stringify({ ...PREVIEW, revision: 1 }),
     });
     const revised = await runScriptFile('preview.mjs', {
       ...run,
+      args: listArgs,
       input: JSON.stringify({ ...PREVIEW, revision: 2 }),
     });
-    const resent = await runScriptFile('preview.mjs', { ...run, args: ['--state'], input: '' });
+    const resent = await runScriptFile('preview.mjs', { ...run, args: stateArgs, input: '' });
 
     expect(sent.stderr).toBe('');
     expect(sent.exitCode).toBe(0);
@@ -341,17 +532,18 @@ describe('preview.mjs', () => {
       exitCode: 1,
       stdout: '',
       stderr:
-        'Songs were swapped on the page since the last list was sent. Run preview.mjs --state, revise the list it prints, and send it with the "revision" it prints.\n',
+        'Songs were swapped on the page since the last list was sent. Run preview.mjs --state --page <page>, revise the list it prints, and send it with the "revision" it prints.\n',
     });
     expect(stale).toEqual({
       exitCode: 1,
       stdout: '',
       stderr:
-        'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state again and revise the list it prints.\n',
+        'The list on the page is no longer the one of revision 1: it changed since it was read. Run preview.mjs --state --page <page> again and revise the list it prints.\n',
     });
     expect(revised.stderr).toBe('');
     expect(JSON.parse(revised.stdout)).toEqual({
       pageUrl,
+      page: first.page,
       songCount: 2,
       clipCount: 1,
       mentionCount: 2,
@@ -362,36 +554,29 @@ describe('preview.mjs', () => {
       isOpened: false,
     });
     expect(JSON.parse(resent.stdout)).toEqual({ isRunning: true, ...CURRENT_LIST, revision: 3 });
+    expect(await readdir(await findRecordDirectory(run))).toHaveLength(1);
   });
 
   it('--state reads nothing from standard input and prints no key', async () => {
-    const idle = await makePreviewRun();
     const run = await makePreviewRun();
-    await runScriptFile('preview.mjs', { ...run, input: PREVIEW_INPUT });
+    const first = JSON.parse((await startPage(run, PREVIEW_INPUT)).stdout) as PageReport;
+    const args = ['--state', '--page', first.page];
     const unreadInput = JSON.stringify({ ...PREVIEW, name: 'Never read' });
 
-    const withNoServer = await runScriptFile('preview.mjs', {
-      ...idle,
-      args: ['--state'],
-      input: unreadInput,
-    });
-    const withServer = await runScriptFile('preview.mjs', {
-      ...run,
-      args: ['--state'],
-      input: unreadInput,
-    });
-    const afterwards = await runScriptFile('preview.mjs', { ...run, args: ['--state'], input: '' });
+    const withInput = await runScriptFile('preview.mjs', { ...run, args, input: unreadInput });
+    const afterwards = await runScriptFile('preview.mjs', { ...run, args, input: '' });
 
-    // A list on standard input starts no server and is not sent to the one that runs.
-    expect(withNoServer).toEqual({ exitCode: 0, stdout: '{"isRunning":false}\n', stderr: '' });
-    expect(await readdir(await findRecordDirectory(idle))).toEqual([]);
-    expect(withServer.stderr).toBe('');
-    expect(JSON.parse(withServer.stdout)).toEqual({ isRunning: true, ...CURRENT_LIST });
-    expect(withServer.stdout).not.toContain('Never read');
-    expect(afterwards.stdout).toBe(withServer.stdout);
-    const record = await readPreviewRecord(await findRecordDirectory(run));
+    // A list on standard input is not sent to the server that runs, and starts no other.
+    expect(withInput.stderr).toBe('');
+    expect(JSON.parse(withInput.stdout)).toEqual({ isRunning: true, ...CURRENT_LIST });
+    expect(withInput.stdout).not.toContain('Never read');
+    expect(afterwards.stdout).toBe(withInput.stdout);
+    const recordDirectory = await findRecordDirectory(run);
+    expect(await readdir(recordDirectory)).toHaveLength(1);
+    const port = Number(new URL(first.pageUrl).port);
+    const record = await readPreviewRecord(recordDirectory, port);
     expect(record?.key).toHaveLength(43);
-    expect(withServer.stdout).not.toContain(record?.key);
+    expect(withInput.stdout).not.toContain(record?.key);
   });
 
   it('checks its input with no stack, and starts no server for a list it cannot read', async () => {
@@ -401,14 +586,13 @@ describe('preview.mjs', () => {
       ...run,
       input: '{ "name": "List", "songs": [] }',
     });
-    const stop = await runScriptFile('preview.mjs', { ...run, args: ['--stop'], input: '' });
 
     expect(result).toEqual({
       exitCode: 1,
       stdout: '',
       stderr: 'Give 1 to 300 "songs", each as search.mjs printed it.\n',
     });
-    expect(JSON.parse(stop.stdout)).toEqual({ isStopped: false });
+    expect(await readdir(await findRecordDirectory(run))).toEqual([]);
   });
 
   it('refuses a temporary folder inside the config folder, and writes nothing there', async () => {
@@ -441,7 +625,7 @@ describe('preview-server.mjs', () => {
       ...run,
       args: [fileURLToPath(import.meta.url)],
       // All a server needs to start: it is the path that keeps it from starting.
-      input: JSON.stringify({ key: 'k'.repeat(43), port: 0, idleSeconds: 5 }),
+      input: JSON.stringify({ key: 'k'.repeat(43), id: '3fa9c1d2', port: 0, idleSeconds: 5 }),
     });
 
     const problem = '{"problem":"preview-server.mjs is started by preview.mjs, not by hand."}\n';
@@ -456,7 +640,11 @@ describe('preview-server.mjs', () => {
 const CLIP_URL = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview1/v4/halo.m4a';
 
 const USAGE =
-  'preview.mjs takes --no-open, --state, --stop, --port <n> and --idle-seconds <n>, and --state or --stop alone: the list goes on standard input.\n';
+  'preview.mjs takes --no-open, --page <page>, --state, --stop, --port <n> and --idle-seconds <n>. A list goes on standard input, with --page <page> when it is for a page a run before printed, and with --port or --idle-seconds only when it starts a new one. --state and --stop each go with --page <page> and nothing else.\n';
+const PAGE_PROBLEM =
+  'needs --page <page>, the "page" that the run that first sent this list printed: each playlist has a preview server of its own, and this reaches only the one it names.\n';
+const PAGE_FORMAT_PROBLEM =
+  '--page takes the "page" a run of preview.mjs printed, a port and eight characters: 8792-3fa9c1d2.\n';
 
 const SONGS = [
   {
@@ -508,8 +696,18 @@ const CURRENT_LIST = {
 interface PreviewRun {
   configDirectory: string;
   temporaryDirectory: string;
+  // What a run that starts a server takes. A later run names its page in their place.
   args: string[];
   environment: Record<string, string>;
+  // Every page a run here started: each one's server is stopped when the test ends.
+  pages: string[];
+}
+
+interface PageReport {
+  pageUrl: string;
+  page: string;
+  revision: number;
+  isStarted: boolean;
 }
 
 // Every run that may have left a server: each is stopped when its test ends.
@@ -526,12 +724,23 @@ async function makePreviewRun(): Promise<PreviewRun> {
     // A server a stopped test run left behind is gone in a minute.
     args: ['--no-open', '--port', '0', '--idle-seconds', '60'],
     environment: { TMPDIR: temporaryDirectory },
+    pages: [] as string[],
   };
   previewRuns.push(run);
   return run;
 }
 
-// Where a run's record is: the one folder preview.mjs made under the run's temporary folder.
+// A list sent with no page named: a server is started for it, and noted to be stopped.
+async function startPage(run: PreviewRun, input: string): Promise<ScriptRun> {
+  const result = await runScriptFile('preview.mjs', { ...run, input });
+  const page = /"page": "([^"]+)"/.exec(result.stdout)?.[1];
+  if (page !== undefined) {
+    run.pages.push(page);
+  }
+  return result;
+}
+
+// Where a run's records are: the one folder preview.mjs made under the run's temporary folder.
 async function findRecordDirectory(run: PreviewRun): Promise<string> {
   return join(run.temporaryDirectory, (await readdir(run.temporaryDirectory))[0] ?? '');
 }

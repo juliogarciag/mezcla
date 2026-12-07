@@ -1,4 +1,4 @@
-# 10. Songs are added to the end of a playlist that is in the mezcla folder
+# 11. Songs are added to the end of a playlist that is in the mezcla folder
 
 Status: accepted (2026-12-05, ticket #30)
 

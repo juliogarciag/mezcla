@@ -3,22 +3,33 @@ import { fileURLToPath } from 'node:url';
 
 import { CONNECT_PORT } from './connect-server.mjs';
 import { PortTakenError } from './loopback.mjs';
-import { makePreviewKey, readPreviewRecord, writePreviewRecord } from './preview-record.mjs';
+import {
+  findPageRecord,
+  isPreviewPort,
+  buildPageName,
+  makePreviewKey,
+  makeServerId,
+  readPreviewRecord,
+  writePreviewRecord,
+} from './preview-record.mjs';
 import { requestCurrentList, requestPreviewServer, startPreviewServer } from './preview-server.mjs';
 
 /**
- * How `preview.mjs` and the preview server find each other. The server is a process of its own
- * that outlives the command that started it; where it listens and the key a request to it has
- * to prove are in a record only the user can read. Each case has one answer:
+ * How `preview.mjs` and a preview server find each other. Each playlist has a server of its own:
+ * a process that outlives the command that started it, on a port of its own, with a key of its
+ * own that a request has to prove. Where it listens, the key and its id are in a record only the
+ * user can read, one a port. Each case has one answer:
  *
- * - No record, or one whose server does not answer or does not prove its key: a server is
- *   started.
- * - A server that runs and proves the record's key: it is sent the list, and none is started.
- *   The list goes to nothing that has not proven the key first.
- * - Two starts at once: the port is the lock. The one that finds it taken waits for the other's
- *   record, sees that its server proves the record's key, and steps aside.
- * - A port taken by something else: the next one, ten in all, then a failure in words. The
- *   sign-in's own port is never one of them.
+ * - A list sent with no page named: a server is started for it on the first port that is free,
+ *   whatever other servers run. It never goes to a server that was already there.
+ * - A list, a reading or a stop that names a page (`<port>-<id>`, as the first send printed it):
+ *   it goes to the server the record of that port vouches for, when the record has that id and
+ *   the server proves the record's key. Nothing that has not proven the key is sent a list.
+ * - A page whose server is gone, or whose port another server has since taken: nothing is sent
+ *   and nothing started. The list and its swaps went with the server, and the script says so.
+ * - Two starts at once: the port is the lock, and the one that finds it taken takes the next.
+ * - A port taken by anything, another preview server included: the next one, ten in all, then a
+ *   failure in words. The sign-in's own port is never one of them.
  */
 
 /** The first port a preview server asks for, one above the sign-in's. */
@@ -32,11 +43,6 @@ const ANY_PORT_TRY_COUNT = 3;
 const REQUEST_TIMEOUT_MILLISECONDS = 5000;
 const START_TIMEOUT_MILLISECONDS = 30_000;
 const OPEN_TIMEOUT_MILLISECONDS = 15_000;
-// A start that found its port taken gives the other start this long to write its record.
-const RECORD_TRY_COUNT = 10;
-const RECORD_WAIT_MILLISECONDS = 100;
-// Short: the one port the record names is asked ten times within the time a start is given.
-const RECORD_REQUEST_TIMEOUT_MILLISECONDS = 500;
 // A page left open retries every two seconds: a new server on the old port gives it this long
 // to come back before a second tab is opened.
 const PAGE_TRY_COUNT = 8;
@@ -45,37 +51,42 @@ const SERVER_SCRIPT_PATH = fileURLToPath(new URL('../preview-server.mjs', import
 
 /**
  * @typedef {import('./preview-record.mjs').PreviewRecord} PreviewRecord
+ * @typedef {import('./preview-record.mjs').PreviewPage} PreviewPage
  * @typedef {import('./preview-list.mjs').CurrentList} CurrentList
  * @typedef {(milliseconds: number) => Promise<void>} Waiter
  *
  * @typedef {object} ServerStart What a server process is started with.
  * @property {string} key
+ * @property {string} id
  * @property {number} port The first port to ask for; 0 takes any free one.
  * @property {number} idleSeconds
  *
- * @typedef {object} ServerReady What a server process says once, when it is ready or steps aside.
+ * @typedef {object} ServerReady What a server process says once, when it is ready.
  * @property {number} port
- * @property {boolean} isAlreadyRunning Whether a server already ran there, so none was started.
+ * @property {boolean} hasEarlierRecord Whether a server that is gone was on record for that
+ *   port: a page of its may still be open there.
  *
  * @typedef {(start: ServerStart) => Promise<ServerReady>} ServerProcessStarter
  *
  * @typedef {object} PreviewReport What `preview.mjs` prints after a list was sent.
  * @property {string} pageUrl
+ * @property {string} page What the session names this list's server by from now on.
  * @property {number} songCount
  * @property {number} clipCount
  * @property {number} mentionCount
  * @property {number} revision What a later list names to say it was made from this one.
- * @property {boolean} isStarted Whether this run had to start the server.
+ * @property {boolean} isStarted Whether this run started the server: it named no page.
  * @property {number} openPageCount How many pages were open and got the list.
  * @property {boolean} isOpened Whether this run opened the page in a browser.
  */
 
 /**
- * Sends a list to the preview server, starting it when none runs, and opens the page when no
- * page is open on it.
+ * Shows a list: on a server started for it when no page is named, or on the server of the page
+ * that is. Opens the page when no page is open on that server.
  * @param {import('./preview-list.mjs').Preview} preview
  * @param {object} options
  * @param {string} options.recordDirectory
+ * @param {PreviewPage | null} options.page The session's own server, or null for a new one.
  * @param {number} options.port The first port a new server asks for.
  * @param {number} options.idleSeconds
  * @param {boolean} options.shouldOpen
@@ -86,53 +97,39 @@ const SERVER_SCRIPT_PATH = fileURLToPath(new URL('../preview-server.mjs', import
  */
 export async function showPreview(preview, options) {
   const body = JSON.stringify(preview);
-  const previousRecord = await readPreviewRecord(options.recordDirectory);
-  let record = previousRecord;
-  let answer = record === null ? null : await sendList(record, body);
-  let isStarted = false;
-  if (answer === null) {
-    const started = await startServer(options);
-    record = started.record;
-    isStarted = started.isStarted;
-    answer = await sendList(record, body);
+  const page = options.page;
+  if (page !== null) {
+    const record = await findPageRecord(options.recordDirectory, page);
+    const answer = record === null ? null : await sendList(record, body);
+    const isAnswered = record !== null && answer !== null;
+    if (!isAnswered) {
+      throw new Error(buildGonePageProblem(page));
+    }
+    return finishShowing({ record, answer, hasEarlierRecord: false, isStarted: false }, options);
   }
-  const isAnswered = record !== null && answer !== null;
-  if (!isAnswered) {
-    throw new Error('The preview server was started and did not take the list. Run this again.');
+  const started = await startServer(options);
+  try {
+    const answer = await sendList(started.record, body);
+    if (answer === null) {
+      throw new Error('The preview server was started and did not take the list. Run this again.');
+    }
+    return await finishShowing({ ...started, answer, isStarted: true }, options);
+  } catch (error) {
+    // A server started for a list it did not take is nobody's: it is not left to hold a port.
+    await requestStop(started.record);
+    throw error;
   }
-  if ('problem' in answer) {
-    throw new Error(answer.problem);
-  }
-  let openPageCount = answer.state.pageCount;
-  // A page left open by a server that stopped finds a new one on the same port by itself.
-  const canPageReturn = isStarted && openPageCount === 0 && previousRecord?.port === record.port;
-  if (canPageReturn) {
-    openPageCount = await countReturnedPages(record, options.wait);
-  }
-  const pageUrl = `http://localhost:${record.port}/`;
-  const shouldOpen = options.shouldOpen && openPageCount === 0;
-  const isOpened = shouldOpen && (await options.openPage(pageUrl));
-  return {
-    pageUrl,
-    // As the server counts them: it is what the page shows.
-    songCount: answer.state.songCount,
-    clipCount: answer.state.clipCount,
-    mentionCount: answer.state.mentionCount,
-    revision: answer.state.revision,
-    isStarted,
-    openPageCount,
-    isOpened,
-  };
 }
 
 /**
- * The list as the page shows it, with the swaps made there, or that no server runs: its list
- * and its swaps went with it. Starts nothing.
+ * The list as a page shows it, with the swaps made there, or that its server is gone: its list
+ * and its swaps went with it. Starts nothing, and asks no server but that page's.
  * @param {string} recordDirectory
+ * @param {PreviewPage} page
  * @returns {Promise<{ isRunning: false } | ({ isRunning: true } & CurrentList)>}
  */
-export async function readCurrentPreview(recordDirectory) {
-  const record = await readPreviewRecord(recordDirectory);
+export async function readCurrentPreview(recordDirectory, page) {
+  const record = await findPageRecord(recordDirectory, page);
   if (record === null) {
     return { isRunning: false };
   }
@@ -148,34 +145,29 @@ export async function readCurrentPreview(recordDirectory) {
 }
 
 /**
- * Stops the preview server, when one runs. The page stays as it is and keeps playing.
+ * Stops a page's server, when it runs, and no other. The page stays as it is and keeps playing.
  * @param {string} recordDirectory
+ * @param {PreviewPage} page
  * @returns {Promise<{ isStopped: boolean }>}
  */
-export async function stopPreview(recordDirectory) {
-  const record = await readPreviewRecord(recordDirectory);
+export async function stopPreview(recordDirectory, page) {
+  const record = await findPageRecord(recordDirectory, page);
   if (record === null) {
     return { isStopped: false };
   }
-  const answer = await requestPreviewServer({
-    port: record.port,
-    key: record.key,
-    route: 'POST /stop',
-    timeoutMilliseconds: REQUEST_TIMEOUT_MILLISECONDS,
-  });
-  return { isStopped: answer !== null };
+  return { isStopped: await requestStop(record) };
 }
 
 /**
  * What a server process does: listens on the first port that is free, records where, and gives
- * the server back; or steps aside, when the port is taken by a server the record vouches for.
+ * the server back. A port that is taken is passed over, whoever has it: another playlist's
+ * server is as much somebody else's as any other program.
  * @param {object} options
  * @param {ServerStart} options.start
  * @param {string} options.recordDirectory
- * @param {Waiter} options.wait
  * @param {import('./preview-server.mjs').TimerStarter} [options.startTimer]
  * @param {typeof startPreviewServer} [options.startServer] A test's, in place of a real one.
- * @returns {Promise<ServerReady & { server: import('./preview-server.mjs').PreviewServer | null }>}
+ * @returns {Promise<ServerReady & { server: import('./preview-server.mjs').PreviewServer }>}
  */
 export async function runPreviewServer(options) {
   const start = options.start;
@@ -190,23 +182,22 @@ export async function runPreviewServer(options) {
     const server = await startServerOnPort(port, options);
     if (server !== null) {
       try {
-        await writePreviewRecord(options.recordDirectory, { port: server.port, key: start.key });
+        // The record of a server that had this port before, and is gone: the port is free.
+        const earlierRecord = await readPreviewRecord(options.recordDirectory, server.port);
+        const record = { port: server.port, key: start.key, id: start.id };
+        await writePreviewRecord(options.recordDirectory, record);
+        return { port: server.port, hasEarlierRecord: earlierRecord !== null, server };
       } catch (error) {
         await server.stop();
         throw error;
       }
-      return { port: server.port, isAlreadyRunning: false, server };
-    }
-    const isAlreadyRunning = port !== 0 && (await isRecordedServerOnPort(port, options));
-    if (isAlreadyRunning) {
-      return { port, isAlreadyRunning: true, server: null };
     }
   }
   if (start.port === 0) {
     throw new Error('No free port was found on this machine for the preview page. Run this again.');
   }
   throw new Error(
-    `Ports ${start.port} to ${lastPort} are taken on this machine by something else: the preview page has nowhere to be served from. Pass --port <n> for another.`,
+    `Ports ${start.port} to ${lastPort} are all taken on this machine, by preview pages of other playlists or by something else: this one has nowhere to be served from. A preview page's server stops by itself 30 minutes after its last list or swap, and preview.mjs --stop --page <page> stops the one of a playlist that is done with. Pass --port 0 for any free port.`,
   );
 }
 
@@ -330,31 +321,86 @@ async function sendList(record, body) {
 }
 
 /**
- * Starts a server and gives its record: this run's own, or the one of the start that got there
- * first, which is then not this run's to call started.
+ * Starts a server for one list and gives its record, with a key and an id of its own.
  * @param {object} options
- * @param {string} options.recordDirectory
  * @param {number} options.port
  * @param {number} options.idleSeconds
  * @param {ServerProcessStarter} options.startServerProcess
- * @returns {Promise<{ record: PreviewRecord, isStarted: boolean }>}
+ * @returns {Promise<{ record: PreviewRecord, hasEarlierRecord: boolean }>}
  */
 async function startServer(options) {
   const key = makePreviewKey();
+  const id = makeServerId();
   const ready = await options.startServerProcess({
     key,
+    id,
     port: options.port,
     idleSeconds: options.idleSeconds,
   });
-  if (!ready.isAlreadyRunning) {
-    return { record: { port: ready.port, key }, isStarted: true };
+  return { record: { port: ready.port, key, id }, hasEarlierRecord: ready.hasEarlierRecord };
+}
+
+/**
+ * What is printed of a list a server took, once the page was opened when it had to be.
+ * @param {object} shown
+ * @param {PreviewRecord} shown.record
+ * @param {NonNullable<Awaited<ReturnType<typeof requestPreviewServer>>>} shown.answer
+ * @param {boolean} shown.hasEarlierRecord
+ * @param {boolean} shown.isStarted
+ * @param {object} options
+ * @param {boolean} options.shouldOpen
+ * @param {(pageUrl: string) => Promise<boolean>} options.openPage
+ * @param {Waiter} options.wait
+ * @returns {Promise<PreviewReport>}
+ */
+async function finishShowing(shown, options) {
+  const answer = shown.answer;
+  if ('problem' in answer) {
+    throw new Error(answer.problem);
   }
-  const record = await readPreviewRecord(options.recordDirectory);
-  const isRecorded = record !== null && record.port === ready.port;
-  if (!isRecorded) {
-    throw new Error('Another preview server was starting and cannot be found. Run this again.');
+  const record = shown.record;
+  let openPageCount = answer.state.pageCount;
+  // A page left open by a server that stopped finds a new one on the same port by itself.
+  const canPageReturn = shown.isStarted && openPageCount === 0 && shown.hasEarlierRecord;
+  if (canPageReturn) {
+    openPageCount = await countReturnedPages(record, options.wait);
   }
-  return { record, isStarted: false };
+  const pageUrl = `http://localhost:${record.port}/`;
+  const shouldOpen = options.shouldOpen && openPageCount === 0;
+  const isOpened = shouldOpen && (await options.openPage(pageUrl));
+  return {
+    pageUrl,
+    page: buildPageName(record),
+    // As the server counts them: it is what the page shows.
+    songCount: answer.state.songCount,
+    clipCount: answer.state.clipCount,
+    mentionCount: answer.state.mentionCount,
+    revision: answer.state.revision,
+    isStarted: shown.isStarted,
+    openPageCount,
+    isOpened,
+  };
+}
+
+/**
+ * Whether a server took a stop: it proved its record's key in its answer.
+ * @param {PreviewRecord} record
+ */
+async function requestStop(record) {
+  const answer = await requestPreviewServer({
+    port: record.port,
+    key: record.key,
+    route: 'POST /stop',
+    timeoutMilliseconds: REQUEST_TIMEOUT_MILLISECONDS,
+  });
+  return answer !== null;
+}
+
+/**
+ * @param {PreviewPage} page
+ */
+function buildGonePageProblem(page) {
+  return `The preview page ${buildPageName(page)} is no longer served: its server stopped, and the swaps made on the page went with it. Nothing was sent. To show the list again, send it without --page and without a "revision": a new server is started for it.`;
 }
 
 /**
@@ -406,35 +452,6 @@ async function startServerOnPort(port, options) {
 }
 
 /**
- * Whether what has a port is a preview server the record vouches for: the record names that
- * port, and what listens there takes the record's key. Another start that just took the port
- * may not have written its record yet, so this asks a few times.
- * @param {number} port
- * @param {{ recordDirectory: string, wait: Waiter }} options
- */
-async function isRecordedServerOnPort(port, options) {
-  for (let turn = 0; turn < RECORD_TRY_COUNT; turn += 1) {
-    const record = await readPreviewRecord(options.recordDirectory);
-    const isRecorded = record !== null && record.port === port;
-    // A record of that port whose key is not proven may be an older server's, about to be
-    // written over by the start that holds the port now: it is asked again.
-    const isProven =
-      isRecorded &&
-      (await requestPreviewServer({
-        port,
-        key: record.key,
-        route: 'GET /state',
-        timeoutMilliseconds: RECORD_REQUEST_TIMEOUT_MILLISECONDS,
-      })) !== null;
-    if (isProven) {
-      return true;
-    }
-    await options.wait(RECORD_WAIT_MILLISECONDS);
-  }
-  return false;
-}
-
-/**
  * @param {string} output What the server process wrote: one line of JSON, or nothing.
  * @param {{ resolve: (ready: ServerReady) => void, reject: (error: Error) => void }} outcome
  */
@@ -448,10 +465,10 @@ function finishServerStart(output, outcome) {
   const isReady =
     typeof ready === 'object' &&
     ready !== null &&
-    Number.isInteger(ready.port) &&
-    typeof ready.isAlreadyRunning === 'boolean';
+    isPreviewPort(ready.port) &&
+    typeof ready.hasEarlierRecord === 'boolean';
   if (isReady) {
-    outcome.resolve({ port: ready.port, isAlreadyRunning: ready.isAlreadyRunning });
+    outcome.resolve({ port: ready.port, hasEarlierRecord: ready.hasEarlierRecord });
     return;
   }
   const hasProblem = typeof ready?.problem === 'string';

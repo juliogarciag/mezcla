@@ -283,11 +283,11 @@ export async function startPreviewServer(options) {
     }
     const isUnread = sentRevision === null && hasSwaps(arrangement);
     if (isUnread) {
-      return 'Songs were swapped on the page since the last list was sent. Run preview.mjs --state, revise the list it prints, and send it with the "revision" it prints.';
+      return 'Songs were swapped on the page since the last list was sent. Run preview.mjs --state --page <page>, revise the list it prints, and send it with the "revision" it prints.';
     }
     const isStale = sentRevision !== null && sentRevision !== revision;
     return isStale
-      ? `The list on the page is no longer the one of revision ${sentRevision}: it changed since it was read. Run preview.mjs --state again and revise the list it prints.`
+      ? `The list on the page is no longer the one of revision ${sentRevision}: it changed since it was read. Run preview.mjs --state --page <page> again and revise the list it prints.`
       : null;
   }
 

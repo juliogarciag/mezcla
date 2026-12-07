@@ -14,9 +14,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildPageName,
+  findPageRecord,
   isPreviewKey,
+  isServerId,
   makePreviewKey,
+  makeServerId,
   openRecordDirectory,
+  readPageName,
   readPreviewRecord,
   writePreviewRecord,
 } from './preview-record.mjs';
@@ -159,30 +164,123 @@ describe('openRecordDirectory', () => {
 });
 
 describe('the record', () => {
-  it('is written whole to a file only the user can read, and read back', async () => {
+  it('is written whole to a file of its port that only the user can read, and read back', async () => {
     const directory = await makeTemporaryDirectory();
-    const record = { port: 8792, key: makePreviewKey() };
+    const record = { port: 8792, key: makePreviewKey(), id: makeServerId() };
+    const next = { port: 8792, key: makePreviewKey(), id: makeServerId() };
 
     await writePreviewRecord(directory, record);
-    await writePreviewRecord(directory, { ...record, port: 8793 });
+    const first = await readPreviewRecord(directory, 8792);
+    // The next server on that port: its record takes the place of the one that is gone.
+    await writePreviewRecord(directory, next);
 
-    expect(await readPreviewRecord(directory)).toEqual({ ...record, port: 8793 });
-    expect(await readdir(directory)).toEqual(['server.json']);
-    expect((await stat(join(directory, 'server.json'))).mode & 0o777).toBe(0o600);
+    expect(first).toEqual(record);
+    expect(await readPreviewRecord(directory, 8792)).toEqual(next);
+    expect(await readdir(directory)).toEqual(['server-8792.json']);
+    expect((await stat(join(directory, 'server-8792.json'))).mode & 0o777).toBe(0o600);
   });
 
-  it('is nothing when the file is missing, is not JSON or holds no port and key', async () => {
+  it('is one a port: each server has its own, with its own key, and one is read without the other', async () => {
+    const directory = await makeTemporaryDirectory();
+    const first = { port: 8792, key: makePreviewKey(), id: makeServerId() };
+    const second = { port: 8793, key: makePreviewKey(), id: makeServerId() };
+
+    await writePreviewRecord(directory, first);
+    await writePreviewRecord(directory, second);
+
+    expect(await readPreviewRecord(directory, 8792)).toEqual(first);
+    expect(await readPreviewRecord(directory, 8793)).toEqual(second);
+    expect(await readPreviewRecord(directory, 8794)).toBeNull();
+    expect((await readdir(directory)).sort()).toEqual(['server-8792.json', 'server-8793.json']);
+  });
+
+  it('is nothing when the file is missing, is not JSON, holds no key and id, or names another port', async () => {
     const directory = await makeTemporaryDirectory();
     const key = makePreviewKey();
-    const unusable = ['nope', 'null', '{}', JSON.stringify({ port: 0, key })];
-    unusable.push(JSON.stringify({ port: 8792, key: 'short' }));
-    unusable.push(JSON.stringify({ port: '8792', key }));
+    const id = makeServerId();
+    const unusable = ['nope', 'null', '{}', JSON.stringify({ port: 8792, key })];
+    unusable.push(JSON.stringify({ port: 8792, key: 'short', id }));
+    unusable.push(JSON.stringify({ port: '8792', key, id }));
+    unusable.push(JSON.stringify({ port: 8792, key, id: 'ABCDEF12' }));
+    // The record of another port, under this one's name.
+    unusable.push(JSON.stringify({ port: 8793, key, id }));
 
-    expect(await readPreviewRecord(directory)).toBeNull();
+    expect(await readPreviewRecord(directory, 8792)).toBeNull();
     for (const text of unusable) {
-      await writeFile(join(directory, 'server.json'), text);
-      expect(await readPreviewRecord(directory)).toBeNull();
+      await writeFile(join(directory, 'server-8792.json'), text);
+      expect([text, await readPreviewRecord(directory, 8792)]).toEqual([text, null]);
     }
+  });
+
+  it('is read and written for a port a program may take, and no other: nothing else names its file', async () => {
+    const directory = await makeTemporaryDirectory();
+    const key = makePreviewKey();
+    const id = makeServerId();
+    const notPorts = [0, 80, 1023, 65536, 8792.5, Number.NaN, '8792', '../8792'] as number[];
+
+    for (const port of notPorts) {
+      expect([port, await readPreviewRecord(directory, port)]).toEqual([port, null]);
+      await expect(writePreviewRecord(directory, { port, key, id })).rejects.toThrow(
+        'A preview server is recorded by the port it listens on.',
+      );
+    }
+    expect(await readdir(directory)).toEqual([]);
+  });
+});
+
+describe('a page', () => {
+  it('is named by its port and its server’s id, and read back from that name', () => {
+    const record = { port: 8792, key: makePreviewKey(), id: '3fa9c1d2' };
+
+    const name = buildPageName(record);
+
+    expect(name).toBe('8792-3fa9c1d2');
+    expect(readPageName(name)).toEqual({ port: 8792, id: '3fa9c1d2' });
+    // The key is no part of it.
+    expect(name).not.toContain(record.key);
+  });
+
+  it('is not read from anything else: a path, another port, other characters', () => {
+    const unreadable = [
+      undefined,
+      '',
+      '8792',
+      '3fa9c1d2',
+      '8792-3fa9c1d',
+      '8792-3fa9c1d2a',
+      '8792-3FA9C1D2',
+      '0-3fa9c1d2',
+      '1023-3fa9c1d2',
+      '08792-3fa9c1d2',
+      '65536-3fa9c1d2',
+      '../8792-3fa9c1d2',
+      '8792-3fa9c1d2/..',
+      '8792-3fa9c1d2\n',
+      ' 8792-3fa9c1d2',
+    ];
+
+    for (const text of unreadable) {
+      expect([text, readPageName(text)]).toEqual([text, null]);
+    }
+  });
+
+  it('finds its record while its server has the port, and none once another server has it', async () => {
+    const directory = await makeTemporaryDirectory();
+    const record = { port: 8792, key: makePreviewKey(), id: '3fa9c1d2' };
+    const page = { port: 8792, id: '3fa9c1d2' };
+
+    const before = await findPageRecord(directory, page);
+    await writePreviewRecord(directory, record);
+    const found = await findPageRecord(directory, page);
+    const onOtherPort = await findPageRecord(directory, { port: 8793, id: '3fa9c1d2' });
+    // Another playlist's server took the port after this one stopped.
+    await writePreviewRecord(directory, { port: 8792, key: makePreviewKey(), id: '00000000' });
+    const afterwards = await findPageRecord(directory, page);
+
+    expect(before).toBeNull();
+    expect(found).toEqual(record);
+    expect(onOtherPort).toBeNull();
+    expect(afterwards).toBeNull();
   });
 });
 
@@ -196,6 +294,20 @@ describe('makePreviewKey', () => {
     expect(isPreviewKey('a'.repeat(42))).toBe(false);
     expect(isPreviewKey(`${'a'.repeat(42)}/`)).toBe(false);
     expect(isPreviewKey(null)).toBe(false);
+  });
+});
+
+describe('makeServerId', () => {
+  it('makes eight characters that are no key', () => {
+    const ids = Array.from({ length: 20 }, () => makeServerId());
+
+    expect(ids.every((id) => /^[0-9a-f]{8}$/.test(id))).toBe(true);
+    expect(ids.every((id) => isServerId(id))).toBe(true);
+    expect(new Set(ids).size).toBeGreaterThan(1);
+    expect(isServerId('3fa9c1d')).toBe(false);
+    expect(isServerId('3FA9C1D2')).toBe(false);
+    expect(isServerId(null)).toBe(false);
+    expect(isPreviewKey(ids[0])).toBe(false);
   });
 });
 
